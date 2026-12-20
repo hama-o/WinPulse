@@ -5,7 +5,7 @@
 ![Runtime](https://img.shields.io/badge/.NET-8.0-512BD4)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**WinPulse** is a lightweight, native-API Windows diagnostic and forensic agent built with `.NET 8` (supporting **Intel/AMD `win-x64`** and **`win-arm64`**).
+**Live Developer Portal & Offline ZIP Verifier:** [https://hama-o.github.io/WinPulse/](https://hama-o.github.io/WinPulse/)`r`n`r`n**WinPulse** is a lightweight, native-API Windows diagnostic and forensic agent built with `.NET 8` (supporting **Intel/AMD `win-x64`** and **`win-arm64`**).
 
 When a desktop application freezes, lags, or crashes at a client site, IT teams and software vendors often struggle to determine the real root cause. **WinPulse** runs continuously in the background with minimal overhead and produces a **tamper-evident, timestamped forensic log** that objectively separates:
 1. **Client Hardware Bottlenecks** (CPU saturation, RAM exhaustion, mechanical HDD vs. NVMe/SSD).
@@ -170,5 +170,6 @@ dotnet publish WinPulse.csproj -c Release -r win-arm64 --self-contained true -p:
 ## License
 
 Released under the [MIT License](LICENSE).
+
 
 

@@ -1,0 +1,561 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WinPulse — Developer Portal &amp; Forensic Verifier</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #181b23;
+      --border: #2a2f3d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #2f81f7;
+      --accent-hover: #58a6ff;
+      --green: #238636;
+      --red: #da3633;
+      --mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: #13161e;
+      border-bottom: 1px solid var(--border);
+      padding: 20px 24px;
+    }
+    .wrap { max-width: 1060px; margin: 0 auto; padding: 0 16px; }
+    .top-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    h1 { margin: 0; font-size: 1.55rem; letter-spacing: -0.3px; }
+    .badge {
+      display: inline-block;
+      background: rgba(47, 129, 247, 0.16);
+      color: var(--accent-hover);
+      border: 1px solid rgba(47, 129, 247, 0.35);
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+    .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 0.94rem; }
+    .dl-links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #262c3a; color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: #31384a; }
+    .btn-green { background: var(--green); }
+    .btn-green:hover { background: #2ea043; }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin: 22px 0 18px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      padding: 8px 15px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+    .tab-btn.active {
+      background: var(--card);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 1.12rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    label { display: block; font-size: 0.83rem; color: var(--muted); margin-bottom: 5px; }
+    input[type="text"], input[type="number"], input[type="email"], select {
+      width: 100%;
+      background: #0d1016;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.9rem;
+    }
+    .input-row { display: flex; gap: 6px; }
+    .checks { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 14px; }
+    .checks label { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 0.88rem; cursor: pointer; margin: 0; }
+    pre {
+      background: #0b0d12;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      color: #c9d1d9;
+      margin: 10px 0 0;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 28px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      background: #12151c;
+    }
+    .dropzone.dragover { border-color: var(--accent); background: rgba(47, 129, 247, 0.08); }
+    .result-box {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 8px;
+      display: none;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      white-space: pre-wrap;
+    }
+    .result-ok { display: block; background: rgba(35, 134, 54, 0.16); border: 1px solid var(--green); color: #7ee787; }
+    .result-fail { display: block; background: rgba(218, 54, 51, 0.16); border: 1px solid var(--red); color: #ff7b72; }
+    footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 24px 0 36px; }
+    footer a { color: var(--accent-hover); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap top-bar">
+      <div>
+        <h1>WinPulse <span class="badge">x64 &amp; ARM64</span></h1>
+        <p class="subtitle">Windows Application &amp; Network Forensic Monitor — Developer Configurator, CLI Integration &amp; Offline ZIP Verifier</p>
+      </div>
+      <div class="dl-links">
+        <a class="btn" href="https://github.com/hama-o/WinPulse/releases/latest/download/WinPulse-win-x64.exe">Download x64</a>
+        <a class="btn btn-secondary" href="https://github.com/hama-o/WinPulse/releases/latest/download/WinPulse-win-arm64.exe">Download ARM64</a>
+        <a class="btn btn-secondary" href="https://github.com/hama-o/WinPulse" target="_blank">GitHub Repo</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="config">1. Config &amp; Deploy Generator</button>
+      <button class="tab-btn" data-tab="cli">2. CLI Integration Snippets</button>
+      <button class="tab-btn" data-tab="verify">3. Verify Signed ZIP (Offline)</button>
+    </div>
+
+    <!-- TAB 1: CONFIG GENERATOR -->
+    <section id="tab-config" class="panel active">
+      <div class="card">
+        <h2>Configure Client Agent</h2>
+        <div class="grid">
+          <div>
+            <label>Target Process Name (without .exe)</label>
+            <input id="targetProc" type="text" value="ClientApp" />
+          </div>
+          <div>
+            <label>Client ID (identifies workstation in logs &amp; webhooks)</label>
+            <div class="input-row">
+              <input id="clientId" type="text" value="CLIENT-001" />
+              <button class="btn btn-secondary" type="button" onclick="genClientId()">Rand</button>
+            </div>
+          </div>
+          <div>
+            <label>Support Email (for MAPI Send Log)</label>
+            <input id="supportEmail" type="email" value="support@example.com" />
+          </div>
+          <div>
+            <label>Webhook URL (optional JSON telemetry endpoint)</label>
+            <input id="webhookUrl" type="text" placeholder="https://your-worker.workers.dev/webhook" />
+          </div>
+          <div>
+            <label>External App Log Path (optional log tailer)</label>
+            <input id="appLogPath" type="text" placeholder="C:\Apps\ClientApp\app.log" />
+          </div>
+          <div>
+            <label>Custom Logs Directory (optional)</label>
+            <input id="logDir" type="text" placeholder="Leave empty for .\Logs" />
+          </div>
+          <div>
+            <label>HMAC Signing Secret (keep private to verify ZIPs)</label>
+            <div class="input-row">
+              <input id="signingSecret" type="text" />
+              <button class="btn btn-secondary" type="button" onclick="genSecret()">New Key</button>
+            </div>
+          </div>
+          <div>
+            <label>Target Architecture (for deploy script)</label>
+            <select id="arch">
+              <option value="win-x64">Intel / AMD (win-x64)</option>
+              <option value="win-arm64">ARM64 (win-arm64)</option>
+            </select>
+          </div>
+          <div>
+            <label>Ethernet Ping Warn (ms)</label>
+            <input id="ethPing" type="number" value="10" min="1" />
+          </div>
+          <div>
+            <label>Wi-Fi Ping Warn (ms)</label>
+            <input id="wifiPing" type="number" value="25" min="1" />
+          </div>
+          <div>
+            <label>Remote Server Ping Warn (ms)</label>
+            <input id="srvPing" type="number" value="120" min="1" />
+          </div>
+        </div>
+
+        <div class="checks">
+          <label><input id="boostEnabled" type="checkbox" checked /> Enable Boost (P-Cores + Ultimate Performance + Anti-EcoQoS)</label>
+          <label><input id="autoReattach" type="checkbox" checked /> Auto-Reattach on Restart</label>
+          <label><input id="autoStart" type="checkbox" checked /> Auto-Start on Launch</label>
+          <label><input id="alertsEnabled" type="checkbox" checked /> Popup Toast Alerts</label>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-green" type="button" onclick="downloadConfig()">Download winpulse_config.json</button>
+          <button class="btn" type="button" onclick="downloadDeployScript()">Download deploy-winpulse.ps1</button>
+          <button class="btn btn-secondary" type="button" onclick="copyText('configPreview')">Copy JSON</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Generated <code>winpulse_config.json</code></h2>
+        <pre id="configPreview"></pre>
+      </div>
+    </section>
+
+    <!-- TAB 2: CLI SNIPPETS -->
+    <section id="tab-cli" class="panel">
+      <div class="card">
+        <h2>Silent Sidecar Integration</h2>
+        <p class="subtitle">Launch WinPulse silently alongside your Windows application so it stays alive even after hard crashes (Access Violation / Stack Overflow) and forwards telemetry to your log directory or webhook.</p>
+
+        <h3 style="margin-top:18px;font-size:0.98rem;">PowerShell / CMD</h3>
+        <pre id="snipPs"></pre>
+        <div class="actions"><button class="btn btn-secondary" type="button" onclick="copyText('snipPs')">Copy</button></div>
+
+        <h3 style="margin-top:18px;font-size:0.98rem;">C# (.NET)</h3>
+        <pre id="snipCs"></pre>
+        <div class="actions"><button class="btn btn-secondary" type="button" onclick="copyText('snipCs')">Copy</button></div>
+
+        <h3 style="margin-top:18px;font-size:0.98rem;">Node.js / Electron</h3>
+        <pre id="snipJs"></pre>
+        <div class="actions"><button class="btn btn-secondary" type="button" onclick="copyText('snipJs')">Copy</button></div>
+
+        <h3 style="margin-top:18px;font-size:0.98rem;">Python</h3>
+        <pre id="snipPy"></pre>
+        <div class="actions"><button class="btn btn-secondary" type="button" onclick="copyText('snipPy')">Copy</button></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: OFFLINE ZIP VERIFIER -->
+    <section id="tab-verify" class="panel">
+      <div class="card">
+        <h2>Tamper-Evident ZIP Verifier (100% Local in Browser)</h2>
+        <p class="subtitle">Uses native <code>Web Crypto API</code> (SHA-256 &amp; HMAC-SHA256) and <code>DecompressionStream</code>. Your client log file never leaves your browser.</p>
+
+        <div style="margin: 14px 0;">
+          <label>Signing Secret used by the client</label>
+          <input id="verifySecret" type="text" placeholder="Paste SigningSecret from winpulse_config.json" />
+        </div>
+
+        <div id="dropzone" class="dropzone" onclick="document.getElementById('zipInput').click()">
+          <strong>Drop a WinPulse signed .zip archive here</strong><br />
+          <span style="color:var(--muted);font-size:0.86rem;">or click to select a file</span>
+          <input id="zipInput" type="file" accept=".zip" style="display:none" />
+        </div>
+
+        <div id="verifyResult" class="result-box"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    WinPulse by <a href="https://github.com/hama-o" target="_blank">hama</a> &bull;
+    Open Source (<a href="https://github.com/hama-o/WinPulse/blob/main/LICENSE" target="_blank">MIT License</a>) &bull;
+    <a href="https://github.com/hama-o/WinPulse/tree/main/examples/cloudflare-webhook-dashboard" target="_blank">Live Webhook Dashboard Example</a>
+  </footer>
+
+  <script>
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    function randomHex(bytes) {
+      const arr = new Uint8Array(bytes);
+      crypto.getRandomValues(arr);
+      return Array.from(arr, b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function genSecret() {
+      const s = 'wp_' + randomHex(24);
+      document.getElementById('signingSecret').value = s;
+      document.getElementById('verifySecret').value = s;
+      refreshOutputs();
+    }
+
+    function genClientId() {
+      document.getElementById('clientId').value = 'CLIENT-' + randomHex(3).toUpperCase();
+      refreshOutputs();
+    }
+
+    function getConfigObject() {
+      return {
+        ClientId: document.getElementById('clientId').value.trim(),
+        TargetProcessName: document.getElementById('targetProc').value.trim(),
+        TargetAppLogPath: document.getElementById('appLogPath').value.trim(),
+        CustomLogDirectory: document.getElementById('logDir').value.trim(),
+        SupportEmail: document.getElementById('supportEmail').value.trim(),
+        WebhookUrl: document.getElementById('webhookUrl').value.trim(),
+        SigningSecret: document.getElementById('signingSecret').value.trim(),
+        UltimatePowerPlanGuid: "",
+        BoostEnabled: document.getElementById('boostEnabled').checked,
+        AutoReattach: document.getElementById('autoReattach').checked,
+        AutoStartOnLaunch: document.getElementById('autoStart').checked,
+        AlertsEnabled: document.getElementById('alertsEnabled').checked,
+        EthernetPingWarnMs: parseInt(document.getElementById('ethPing').value, 10) || 10,
+        WifiPingWarnMs: parseInt(document.getElementById('wifiPing').value, 10) || 25,
+        ServerPingWarnMs: parseInt(document.getElementById('srvPing').value, 10) || 120
+      };
+    }
+
+    function buildCliArgs(cfg) {
+      const args = ['--silent', '--target', `"${cfg.TargetProcessName || 'ClientApp'}"`];
+      if (cfg.ClientId) args.push('--client-id', `"${cfg.ClientId}"`);
+      if (cfg.CustomLogDirectory) args.push('--logdir', `"${cfg.CustomLogDirectory}"`);
+      if (cfg.WebhookUrl) args.push('--webhook', `"${cfg.WebhookUrl}"`);
+      if (cfg.TargetAppLogPath) args.push('--applog', `"${cfg.TargetAppLogPath}"`);
+      if (cfg.BoostEnabled) args.push('--boost');
+      return args.join(' ');
+    }
+
+    function refreshOutputs() {
+      const cfg = getConfigObject();
+      document.getElementById('configPreview').textContent = JSON.stringify(cfg, null, 2);
+
+      const cli = buildCliArgs(cfg);
+      document.getElementById('snipPs').textContent = `Start-Process ".\\WinPulse.exe" -ArgumentList '${cli}' -WindowStyle Hidden`;
+
+      document.getElementById('snipCs').textContent =
+`using System.Diagnostics;
+
+Process.Start(new ProcessStartInfo
+{
+    FileName = Path.Combine(AppContext.BaseDirectory, "WinPulse.exe"),
+    Arguments = @"${cli.replace(/"/g, '""')}",
+    UseShellExecute = false,
+    CreateNoWindow = true
+});`;
+
+      document.getElementById('snipJs').textContent =
+`const { spawn } = require("child_process");
+const path = require("path");
+
+const agent = spawn(path.join(__dirname, "WinPulse.exe"), [
+  "--silent",
+  "--target", "${cfg.TargetProcessName || 'ClientApp'}"${cfg.ClientId ? `,\n  "--client-id", "${cfg.ClientId}"` : ''}${cfg.CustomLogDirectory ? `,\n  "--logdir", ${JSON.stringify(cfg.CustomLogDirectory)}` : ''}${cfg.WebhookUrl ? `,\n  "--webhook", "${cfg.WebhookUrl}"` : ''}${cfg.TargetAppLogPath ? `,\n  "--applog", ${JSON.stringify(cfg.TargetAppLogPath)}` : ''}${cfg.BoostEnabled ? `,\n  "--boost"` : ''}
+], { detached: true, stdio: "ignore", windowsHide: true });
+agent.unref();`;
+
+      document.getElementById('snipPy').textContent =
+`import subprocess
+
+subprocess.Popen(
+    ["WinPulse.exe", "--silent", "--target", "${cfg.TargetProcessName || 'ClientApp'}"${cfg.ClientId ? `, "--client-id", "${cfg.ClientId}"` : ''}${cfg.CustomLogDirectory ? `, "--logdir", r"${cfg.CustomLogDirectory}"` : ''}${cfg.WebhookUrl ? `, "--webhook", "${cfg.WebhookUrl}"` : ''}${cfg.TargetAppLogPath ? `, "--applog", r"${cfg.TargetAppLogPath}"` : ''}${cfg.BoostEnabled ? `, "--boost"` : ''}],
+    creationflags=subprocess.CREATE_NO_WINDOW
+)`;
+    }
+
+    function triggerDownload(filename, content) {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadConfig() {
+      triggerDownload('winpulse_config.json', JSON.stringify(getConfigObject(), null, 2));
+    }
+
+    function downloadDeployScript() {
+      const cfg = getConfigObject();
+      const arch = document.getElementById('arch').value;
+      const exeUrl = `https://github.com/hama-o/WinPulse/releases/latest/download/WinPulse-${arch}.exe`;
+      const json = JSON.stringify(cfg, null, 2);
+      const hereStart = "@" + "'";
+      const hereEnd = "'" + "@";
+      const ps1 = [
+        `# WinPulse Automated Client Deployment Script (${arch})`,
+        `$installDir = "$env:ProgramData\\WinPulse"`,
+        `New-Item -ItemType Directory -Force -Path $installDir | Out-Null`,
+        ``,
+        `Write-Host "Downloading official WinPulse (${arch}) binary..."`,
+        `Invoke-WebRequest -Uri "${exeUrl}" -OutFile "$installDir\\WinPulse.exe"`,
+        ``,
+        hereStart,
+        json,
+        `${hereEnd} | Set-Content -Path "$installDir\\winpulse_config.json" -Encoding UTF8`,
+        ``,
+        `Write-Host "Installed to $installDir. Launching WinPulse..." -ForegroundColor Green`,
+        `Start-Process "$installDir\\WinPulse.exe" -Verb RunAs`
+      ].join('\r\n');
+      triggerDownload('deploy-winpulse.ps1', ps1);
+    }
+
+    function copyText(id) {
+      navigator.clipboard.writeText(document.getElementById(id).textContent);
+    }
+
+    async function extractZipEntries(arrayBuffer) {
+      const view = new DataView(arrayBuffer);
+      const bytes = new Uint8Array(arrayBuffer);
+      const dec = new TextDecoder('utf-8');
+
+      let eocdOffset = -1;
+      for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+        if (view.getUint32(i, true) === 0x06054b50) { eocdOffset = i; break; }
+      }
+      if (eocdOffset < 0) throw new Error("Invalid ZIP archive (EOCD not found).");
+
+      const entryCount = view.getUint16(eocdOffset + 10, true);
+      let cdOffset = view.getUint32(eocdOffset + 16, true);
+      const entries = {};
+
+      for (let i = 0; i < entryCount; i++) {
+        if (view.getUint32(cdOffset, true) !== 0x02014b50) throw new Error("Corrupted ZIP central directory.");
+        const method = view.getUint16(cdOffset + 10, true);
+        const compSize = view.getUint32(cdOffset + 20, true);
+        const nameLen = view.getUint16(cdOffset + 28, true);
+        const extraLen = view.getUint16(cdOffset + 30, true);
+        const commentLen = view.getUint16(cdOffset + 32, true);
+        const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+        const name = dec.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+
+        const lhNameLen = view.getUint16(localHeaderOffset + 26, true);
+        const lhExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+        const compressed = bytes.subarray(dataStart, dataStart + compSize);
+
+        if (method === 0) {
+          entries[name] = compressed;
+        } else if (method === 8) {
+          const ds = new DecompressionStream('deflate-raw');
+          const writer = ds.writable.getWriter();
+          writer.write(compressed);
+          writer.close();
+          entries[name] = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+        } else {
+          throw new Error(`Unsupported ZIP compression method: ${method}`);
+        }
+        cdOffset += 46 + nameLen + extraLen + commentLen;
+      }
+      return entries;
+    }
+
+    function toUpperHex(buffer) {
+      return Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+
+    async function verifyZipFile(file) {
+      const box = document.getElementById('verifyResult');
+      const secret = document.getElementById('verifySecret').value;
+      try {
+        const entries = await extractZipEntries(await file.arrayBuffer());
+        if (!entries['signature.json']) {
+          box.className = 'result-box result-fail';
+          box.textContent = 'TAMPERED / UNSIGNED: signature.json is missing from archive.';
+          return;
+        }
+
+        const manifest = JSON.parse(new TextDecoder('utf-8').decode(entries['signature.json']));
+        const logBytes = entries[manifest.LogFileName];
+        if (!logBytes) {
+          box.className = 'result-box result-fail';
+          box.textContent = `TAMPERED: Expected log '${manifest.LogFileName}' is missing.`;
+          return;
+        }
+
+        const actualSha = toUpperHex(await crypto.subtle.digest('SHA-256', logBytes));
+        if (actualSha !== (manifest.Sha256Hex || '').toUpperCase()) {
+          box.className = 'result-box result-fail';
+          box.textContent = `TAMPERED! Log content SHA-256 mismatch.\nExpected: ${manifest.Sha256Hex}\nActual:   ${actualSha}`;
+          return;
+        }
+
+        const enc = new TextEncoder();
+        const payload = `${manifest.LogFileName}|${manifest.Hostname}|${manifest.GeneratedAtUtc}|${logBytes.byteLength}|${actualSha}`;
+        const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        const expectedHmac = toUpperHex(await crypto.subtle.sign('HMAC', key, enc.encode(payload)));
+
+        if (expectedHmac !== (manifest.HmacSha256Hex || '').toUpperCase()) {
+          box.className = 'result-box result-fail';
+          box.textContent = 'TAMPERED! Cryptographic HMAC-SHA256 signature mismatch (wrong secret or forged manifest).';
+          return;
+        }
+
+        box.className = 'result-box result-ok';
+        box.textContent = `VALID (Untampered)\nFile:          ${manifest.LogFileName} (${logBytes.byteLength} bytes)\nHost:          ${manifest.Hostname}\nGenerated UTC: ${manifest.GeneratedAtUtc}\nSHA-256:       ${actualSha}`;
+      } catch (err) {
+        box.className = 'result-box result-fail';
+        box.textContent = `Verification error: ${err.message}`;
+      }
+    }
+
+    const dz = document.getElementById('dropzone');
+    const zi = document.getElementById('zipInput');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      if (e.dataTransfer.files[0]) verifyZipFile(e.dataTransfer.files[0]);
+    });
+    zi.addEventListener('change', () => { if (zi.files[0]) verifyZipFile(zi.files[0]); });
+
+    document.querySelectorAll('#tab-config input, #tab-config select').forEach(el => {
+      el.addEventListener('input', refreshOutputs);
+      el.addEventListener('change', refreshOutputs);
+    });
+
+    genSecret();
+  </script>
+</body>
+</html>
