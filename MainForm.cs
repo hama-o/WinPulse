@@ -14,14 +14,21 @@ namespace WinPulse;
 
 public class MainForm : Form
 {
-    private record ProcessItem(int Pid, string Name, string DisplayText)
+    private record ProcessItem(int Pid, string Name, string DisplayText, Icon? AppIcon)
     {
         public override string ToString() => DisplayText;
     }
 
-    private readonly ComboBox _cmbProcesses = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 400 };
-    private readonly Button _btnRefresh = new() { Text = "Refresh", Width = 78, Height = 26 };
+    private readonly ComboBox _cmbProcesses = new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList,
+        DrawMode = DrawMode.OwnerDrawFixed,
+        ItemHeight = 22,
+        Width = 420
+    };
+    private readonly Button _btnRefresh = new() { Text = "Refresh", Width = 78, Height = 28 };
     private readonly CheckBox _chkShowBg = new() { Text = "Background Apps", AutoSize = true };
+    private readonly Button _btnAbout = new() { Text = "About / Guide", Width = 106, Height = 28 };
 
     private readonly Button _btnToggleMonitor = new() { Text = "Start Monitoring", Width = 132, Height = 32, BackColor = Color.FromArgb(0, 120, 212), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
     private readonly CheckBox _chkBoost = new() { Text = "Boost (P-Cores)", AutoSize = true };
@@ -74,30 +81,50 @@ public class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9f);
 
-        var topPanel = new Panel { Dock = DockStyle.Top, Height = 142, Padding = new Padding(12, 10, 12, 6) };
+        var topPanel = new Panel { Dock = DockStyle.Top, Height = 146, Padding = new Padding(12, 10, 12, 6) };
 
-        var lblTarget = new Label { Text = "Target App:", Left = 12, Top = 14, AutoSize = true };
+        var lblTarget = new Label { Text = "Target App:", Left = 12, Top = 15, AutoSize = true };
         _cmbProcesses.Left = 88; _cmbProcesses.Top = 10;
-        _btnRefresh.Left = 496; _btnRefresh.Top = 10;
-        _chkShowBg.Left = 584; _chkShowBg.Top = 14;
+        _btnRefresh.Left = 516; _btnRefresh.Top = 10;
+        _chkShowBg.Left = 604; _chkShowBg.Top = 15;
+        _btnAbout.Left = 798; _btnAbout.Top = 10;
 
-        _btnToggleMonitor.Left = 12; _btnToggleMonitor.Top = 48;
-        _chkBoost.Left = 152; _chkBoost.Top = 55;
-        _chkAutoReattach.Left = 266; _chkAutoReattach.Top = 55;
-        _chkAutoStart.Left = 374; _chkAutoStart.Top = 55;
-        _chkAlerts.Left = 460; _chkAlerts.Top = 55;
+        _btnToggleMonitor.Left = 12; _btnToggleMonitor.Top = 50;
+        _chkBoost.Left = 152; _chkBoost.Top = 57;
+        _chkAutoReattach.Left = 266; _chkAutoReattach.Top = 57;
+        _chkAutoStart.Left = 374; _chkAutoStart.Top = 57;
+        _chkAlerts.Left = 460; _chkAlerts.Top = 57;
 
-        _btnSendLog.Left = 564; _btnSendLog.Top = 48;
-        _btnVerifyZip.Left = 674; _btnVerifyZip.Top = 48;
-        _btnOpenLog.Left = 758; _btnOpenLog.Top = 48;
-        _btnHideTray.Left = 838; _btnHideTray.Top = 48;
+        _btnSendLog.Left = 564; _btnSendLog.Top = 50;
+        _btnVerifyZip.Left = 674; _btnVerifyZip.Top = 50;
+        _btnOpenLog.Left = 758; _btnOpenLog.Top = 50;
+        _btnHideTray.Left = 838; _btnHideTray.Top = 50;
 
-        _lblStatus.Left = 12; _lblStatus.Top = 90;
-        _lblMetrics.Left = 12; _lblMetrics.Top = 115;
+        _lblStatus.Left = 12; _lblStatus.Top = 94;
+        _lblMetrics.Left = 12; _lblMetrics.Top = 118;
+
+        // رسم أيقونة كل تطبيق داخل القائمة المنسدلة
+        _cmbProcesses.DrawItem += (_, e) =>
+        {
+            if (e.Index < 0 || e.Index >= _cmbProcesses.Items.Count) return;
+            e.DrawBackground();
+            if (_cmbProcesses.Items[e.Index] is ProcessItem item)
+            {
+                var iconToDraw = item.AppIcon ?? SystemIcons.Application;
+                int iconSize = 16;
+                int iconY = e.Bounds.Top + (e.Bounds.Height - iconSize) / 2;
+                e.Graphics.DrawIcon(iconToDraw, new Rectangle(e.Bounds.Left + 4, iconY, iconSize, iconSize));
+
+                var textRect = new Rectangle(e.Bounds.Left + 26, e.Bounds.Top, e.Bounds.Width - 28, e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics, item.DisplayText, e.Font, textRect, e.ForeColor,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            e.DrawFocusRectangle();
+        };
 
         topPanel.Controls.AddRange(new Control[]
         {
-            lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg,
+            lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg, _btnAbout,
             _btnToggleMonitor, _chkBoost, _chkAutoReattach, _chkAutoStart, _chkAlerts,
             _btnSendLog, _btnVerifyZip, _btnOpenLog, _btnHideTray,
             _lblStatus, _lblMetrics
@@ -109,6 +136,7 @@ public class MainForm : Form
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("Show WinPulse", null, (_, _) => RestoreFromTray());
         trayMenu.Items.Add("Send Signed Log (ZIP)", null, (_, _) => SendSignedLog());
+        trayMenu.Items.Add("About / User Guide", null, (_, _) => ShowAboutDialog());
         _trayAlertsItem = new ToolStripMenuItem("Popup Alerts (Sound & Toast)") { Checked = true, CheckOnClick = true };
         _trayAlertsItem.CheckedChanged += (_, _) => { _chkAlerts.Checked = _trayAlertsItem.Checked; };
         trayMenu.Items.Add(_trayAlertsItem);
@@ -133,6 +161,7 @@ public class MainForm : Form
 
         _btnRefresh.Click += (_, _) => RefreshProcessList();
         _chkShowBg.CheckedChanged += (_, _) => RefreshProcessList();
+        _btnAbout.Click += (_, _) => ShowAboutDialog();
         _btnToggleMonitor.Click += (_, _) => { if (_isMonitoring) StopMonitoring(); else StartMonitoringFromSelection(); };
 
         _chkBoost.CheckedChanged += (_, _) => { _boostEnabled = _chkBoost.Checked; SaveCurrentConfig(); HandleLiveBoostToggle(); };
@@ -155,6 +184,7 @@ public class MainForm : Form
         FormClosing += (_, _) =>
         {
             StopMonitoring();
+            DisposeProcessIcons();
             _clickTracker.Dispose();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
@@ -162,6 +192,23 @@ public class MainForm : Form
 
         RefreshProcessList();
         Shown += (_, _) => ApplyLoadedConfig();
+    }
+
+    private void ShowAboutDialog()
+    {
+        using var dlg = new AboutForm();
+        dlg.ShowDialog(this);
+    }
+
+    private void DisposeProcessIcons()
+    {
+        foreach (var obj in _cmbProcesses.Items)
+        {
+            if (obj is ProcessItem item && item.AppIcon != null && !ReferenceEquals(item.AppIcon, SystemIcons.Application))
+            {
+                try { item.AppIcon.Dispose(); } catch { }
+            }
+        }
     }
 
     private void ApplyLoadedConfig()
@@ -250,6 +297,7 @@ public class MainForm : Form
     private void RefreshProcessList()
     {
         string? prevSelection = (_cmbProcesses.SelectedItem as ProcessItem)?.Name ?? _targetProcessName;
+        DisposeProcessIcons();
         _cmbProcesses.Items.Clear();
 
         var items = new List<(double Ram, ProcessItem Item)>();
@@ -267,8 +315,17 @@ public class MainForm : Form
                 string title = hasWindow ? p.MainWindowTitle.Trim() : "Background";
                 if (title.Length > 34) title = title[..33] + "~";
 
+                Icon? appIcon = null;
+                try
+                {
+                    string? exePath = p.MainModule?.FileName;
+                    if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+                        appIcon = Icon.ExtractAssociatedIcon(exePath);
+                }
+                catch { }
+
                 string display = $"{p.ProcessName} (PID {p.Id}) - {ramMb:F0}MB | {title}";
-                items.Add((ramMb, new ProcessItem(p.Id, p.ProcessName, display)));
+                items.Add((ramMb, new ProcessItem(p.Id, p.ProcessName, display, appIcon)));
             }
             catch { }
             finally { p.Dispose(); }
@@ -366,14 +423,14 @@ public class MainForm : Form
             {
                 _booster.ApplyBoost(_activePid.Value, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
                 if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
-                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores (PID {_activePid.Value})", Color.MediumSpringGreen);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores + Power:{_booster.LastPowerPlanStatus} (PID {_activePid.Value})", Color.MediumSpringGreen);
             }
             catch (Exception ex) { AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST ERROR] {ex.Message}", Color.Orange); }
         }
         else
         {
             _booster.RevertBoost();
-            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Reverted to normal priority & Windows scheduler.", Color.LightGray);
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Reverted priority, P-Cores & original Windows Power Plan.", Color.LightGray);
         }
     }
 
@@ -452,7 +509,7 @@ public class MainForm : Form
             {
                 _booster.ApplyBoost(proc.Id, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
                 if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
-                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores (PID {proc.Id})", Color.MediumSpringGreen);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores + Power:{_booster.LastPowerPlanStatus} (PID {proc.Id})", Color.MediumSpringGreen);
             }
             catch { }
         }
@@ -587,6 +644,7 @@ public class MainForm : Form
 
         if (!sessionToken.IsCancellationRequested)
             await Task.WhenAny(crashReportCompleted.Task, Task.Delay(4000, sessionToken));
+
         Ui(() => _clickTracker.Stop());
         _activePid = null;
     }
@@ -619,4 +677,3 @@ public class MainForm : Form
         else action();
     }
 }
-
