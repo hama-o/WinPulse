@@ -1,0 +1,8 @@
+﻿bin/
+obj/
+publish/
+Logs/
+winpulse_config.json
+*.log
+*.zip
+.vs/

@@ -1,0 +1,50 @@
+﻿using System.Text.Json;
+
+namespace WinPulse.Core.Config;
+
+public class AppConfig
+{
+    public string TargetProcessName { get; set; } = "";
+    public string TargetAppLogPath { get; set; } = "";
+    public string SupportEmail { get; set; } = "support@company.com";
+    public string WebhookUrl { get; set; } = "";
+    public string SigningSecret { get; set; } = "WinPulse-Default-Integrity-Key-Change-In-Production";
+    public bool BoostEnabled { get; set; } = false;
+    public bool AutoReattach { get; set; } = true;
+    public bool AutoStartOnLaunch { get; set; } = true;
+    public bool AlertsEnabled { get; set; } = true;
+    public int EthernetPingWarnMs { get; set; } = 10;
+    public int WifiPingWarnMs { get; set; } = 25;
+    public int ServerPingWarnMs { get; set; } = 120;
+
+    public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "winpulse_config.json");
+
+    public static AppConfig Load(string? path = null)
+    {
+        string p = path ?? DefaultPath;
+        if (!File.Exists(p))
+        {
+            var def = new AppConfig();
+            def.Save(p);
+            return def;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(p)) ?? new AppConfig();
+        }
+        catch
+        {
+            return new AppConfig();
+        }
+    }
+
+    public void Save(string? path = null)
+    {
+        try
+        {
+            string p = path ?? DefaultPath;
+            File.WriteAllText(p, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+}

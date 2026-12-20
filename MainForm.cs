@@ -1,0 +1,621 @@
+﻿using System.Diagnostics;
+using System.Net.NetworkInformation;
+using WinPulse.Core.Alerts;
+using WinPulse.Core.Config;
+using WinPulse.Core.Diagnostics;
+using WinPulse.Core.Hardware;
+using WinPulse.Core.Input;
+using WinPulse.Core.Integration;
+using WinPulse.Core.Network;
+using WinPulse.Core.Security;
+using WinPulse.Core.Storage;
+
+namespace WinPulse;
+
+public class MainForm : Form
+{
+    private record ProcessItem(int Pid, string Name, string DisplayText)
+    {
+        public override string ToString() => DisplayText;
+    }
+
+    private readonly ComboBox _cmbProcesses = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 400 };
+    private readonly Button _btnRefresh = new() { Text = "Refresh", Width = 78, Height = 26 };
+    private readonly CheckBox _chkShowBg = new() { Text = "Background Apps", AutoSize = true };
+
+    private readonly Button _btnToggleMonitor = new() { Text = "Start Monitoring", Width = 132, Height = 32, BackColor = Color.FromArgb(0, 120, 212), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+    private readonly CheckBox _chkBoost = new() { Text = "Boost (P-Cores)", AutoSize = true };
+    private readonly CheckBox _chkAutoReattach = new() { Text = "Auto-Reattach", AutoSize = true, Checked = true };
+    private readonly CheckBox _chkAutoStart = new() { Text = "Auto-Start", AutoSize = true, Checked = true };
+    private readonly CheckBox _chkAlerts = new() { Text = "Popup Alerts", AutoSize = true, Checked = true };
+
+    private readonly Button _btnSendLog = new() { Text = "Send Log (ZIP)", Width = 104, Height = 32, BackColor = Color.FromArgb(16, 124, 16), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+    private readonly Button _btnVerifyZip = new() { Text = "Verify ZIP", Width = 78, Height = 32 };
+    private readonly Button _btnOpenLog = new() { Text = "Open Log", Width = 74, Height = 32 };
+    private readonly Button _btnHideTray = new() { Text = "To Tray", Width = 66, Height = 32 };
+
+    private readonly Label _lblStatus = new() { Text = "Status: Idle", AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+    private readonly Label _lblMetrics = new() { Text = "SysCPU: -- | AvailRAM: -- | Net: -- | AppRAM: -- | GDI: --", AutoSize = true, ForeColor = Color.DimGray };
+
+    private readonly RichTextBox _txtLog = new()
+    {
+        Dock = DockStyle.Fill,
+        ReadOnly = true,
+        BackColor = Color.FromArgb(24, 24, 28),
+        ForeColor = Color.Gainsboro,
+        Font = new Font("Consolas", 9.2f),
+        BorderStyle = BorderStyle.None
+    };
+
+    private readonly NotifyIcon _trayIcon;
+    private readonly ToolStripMenuItem _trayAlertsItem;
+    private readonly ResourceBooster _booster = new();
+    private readonly AlertNotifier _notifier = new();
+    private readonly UserClickTracker _clickTracker = new();
+
+    private AppConfig _config = AppConfig.Load();
+    private DailyLogWriter? _logWriter;
+    private CancellationTokenSource? _sessionCts;
+    private CancellationTokenSource? _instanceCts;
+
+    private string? _targetProcessName;
+    private int? _activePid;
+    private bool _isMonitoring;
+
+    private volatile bool _boostEnabled;
+    private volatile bool _autoReattachEnabled = true;
+
+    public MainForm()
+    {
+        Text = "WinPulse - App & Network Forensic Monitor";
+        Width = 980;
+        Height = 590;
+        MinimumSize = new Size(940, 480);
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 9f);
+
+        var topPanel = new Panel { Dock = DockStyle.Top, Height = 142, Padding = new Padding(12, 10, 12, 6) };
+
+        var lblTarget = new Label { Text = "Target App:", Left = 12, Top = 14, AutoSize = true };
+        _cmbProcesses.Left = 88; _cmbProcesses.Top = 10;
+        _btnRefresh.Left = 496; _btnRefresh.Top = 10;
+        _chkShowBg.Left = 584; _chkShowBg.Top = 14;
+
+        _btnToggleMonitor.Left = 12; _btnToggleMonitor.Top = 48;
+        _chkBoost.Left = 152; _chkBoost.Top = 55;
+        _chkAutoReattach.Left = 266; _chkAutoReattach.Top = 55;
+        _chkAutoStart.Left = 374; _chkAutoStart.Top = 55;
+        _chkAlerts.Left = 460; _chkAlerts.Top = 55;
+
+        _btnSendLog.Left = 564; _btnSendLog.Top = 48;
+        _btnVerifyZip.Left = 674; _btnVerifyZip.Top = 48;
+        _btnOpenLog.Left = 758; _btnOpenLog.Top = 48;
+        _btnHideTray.Left = 838; _btnHideTray.Top = 48;
+
+        _lblStatus.Left = 12; _lblStatus.Top = 90;
+        _lblMetrics.Left = 12; _lblMetrics.Top = 115;
+
+        topPanel.Controls.AddRange(new Control[]
+        {
+            lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg,
+            _btnToggleMonitor, _chkBoost, _chkAutoReattach, _chkAutoStart, _chkAlerts,
+            _btnSendLog, _btnVerifyZip, _btnOpenLog, _btnHideTray,
+            _lblStatus, _lblMetrics
+        });
+
+        Controls.Add(_txtLog);
+        Controls.Add(topPanel);
+
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("Show WinPulse", null, (_, _) => RestoreFromTray());
+        trayMenu.Items.Add("Send Signed Log (ZIP)", null, (_, _) => SendSignedLog());
+        _trayAlertsItem = new ToolStripMenuItem("Popup Alerts (Sound & Toast)") { Checked = true, CheckOnClick = true };
+        _trayAlertsItem.CheckedChanged += (_, _) => { _chkAlerts.Checked = _trayAlertsItem.Checked; };
+        trayMenu.Items.Add(_trayAlertsItem);
+        trayMenu.Items.Add("Stop & Exit", null, (_, _) => { StopMonitoring(); Application.Exit(); });
+
+        _trayIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Shield,
+            Text = "WinPulse Monitor",
+            ContextMenuStrip = trayMenu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+
+        _clickTracker.OnRageClickDetected += (clicks, duringFreeze) =>
+        {
+            string context = duringFreeze
+                ? "DURING UI FREEZE! (Impatient clicking can trigger 'Not Responding' or queued crashes)"
+                : "RAPID CLICKING ON APP WINDOW (Possible impatient user input)";
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [USER INPUT ALERT] {clicks} clicks in 2.5s on '{_targetProcessName}' — {context}", Color.Magenta);
+        };
+
+        _btnRefresh.Click += (_, _) => RefreshProcessList();
+        _chkShowBg.CheckedChanged += (_, _) => RefreshProcessList();
+        _btnToggleMonitor.Click += (_, _) => { if (_isMonitoring) StopMonitoring(); else StartMonitoringFromSelection(); };
+
+        _chkBoost.CheckedChanged += (_, _) => { _boostEnabled = _chkBoost.Checked; SaveCurrentConfig(); HandleLiveBoostToggle(); };
+        _chkAutoReattach.CheckedChanged += (_, _) => { _autoReattachEnabled = _chkAutoReattach.Checked; SaveCurrentConfig(); };
+        _chkAutoStart.CheckedChanged += (_, _) => SaveCurrentConfig();
+        _chkAlerts.CheckedChanged += (_, _) =>
+        {
+            _notifier.AlertsEnabled = _chkAlerts.Checked;
+            _trayAlertsItem.Checked = _chkAlerts.Checked;
+            SaveCurrentConfig();
+            if (_isMonitoring)
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Popup Alerts {(_chkAlerts.Checked ? "ENABLED" : "MUTED (Silent logging continues)")}", Color.LightGray);
+        };
+
+        _btnSendLog.Click += (_, _) => SendSignedLog();
+        _btnVerifyZip.Click += (_, _) => VerifySignedZipDialog();
+        _btnOpenLog.Click += (_, _) => OpenCurrentLog();
+        _btnHideTray.Click += (_, _) => { Hide(); if (_notifier.AlertsEnabled) _trayIcon.ShowBalloonTip(2000, "WinPulse", "Running in background.", ToolTipIcon.Info); };
+
+        FormClosing += (_, _) =>
+        {
+            StopMonitoring();
+            _clickTracker.Dispose();
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+        };
+
+        RefreshProcessList();
+        Shown += (_, _) => ApplyLoadedConfig();
+    }
+
+    private void ApplyLoadedConfig()
+    {
+        _config = AppConfig.Load();
+        _chkBoost.Checked = _config.BoostEnabled;
+        _boostEnabled = _config.BoostEnabled;
+        _chkAutoReattach.Checked = _config.AutoReattach;
+        _autoReattachEnabled = _config.AutoReattach;
+        _chkAutoStart.Checked = _config.AutoStartOnLaunch;
+        _chkAlerts.Checked = _config.AlertsEnabled;
+        _notifier.AlertsEnabled = _config.AlertsEnabled;
+        _trayAlertsItem.Checked = _config.AlertsEnabled;
+
+        if (_config.AutoStartOnLaunch && !string.IsNullOrWhiteSpace(_config.TargetProcessName))
+        {
+            var running = Process.GetProcessesByName(_config.TargetProcessName).FirstOrDefault();
+            StartMonitoringTarget(_config.TargetProcessName, running?.Id);
+            running?.Dispose();
+        }
+    }
+
+    private void SaveCurrentConfig()
+    {
+        if (!string.IsNullOrWhiteSpace(_targetProcessName))
+            _config.TargetProcessName = _targetProcessName;
+        _config.BoostEnabled = _boostEnabled;
+        _config.AutoReattach = _autoReattachEnabled;
+        _config.AutoStartOnLaunch = _chkAutoStart.Checked;
+        _config.AlertsEnabled = _chkAlerts.Checked;
+        _config.Save();
+    }
+
+    private void SendSignedLog()
+    {
+        string logPath = _logWriter?.CurrentLogPath ?? Path.Combine(AppContext.BaseDirectory, "Logs", $"WinPulse_{DateTime.Now:dd-MM-yyyy}.log");
+        if (!File.Exists(logPath))
+        {
+            MessageBox.Show("No log file exists for today yet.", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            string zipPath = LogPackager.CreateSignedZip(logPath, _config.SigningSecret);
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [EXPORT] Created tamper-evident signed ZIP: {zipPath}", Color.MediumSpringGreen);
+
+            string subject = $"WinPulse Forensic Report - {Environment.MachineName} ({DateTime.Now:dd-MM-yyyy})";
+            string body = $"Attached is the cryptographically signed WinPulse diagnostic archive from {Environment.MachineName}.\nVerify integrity with: WinPulse.exe --verify \"{Path.GetFileName(zipPath)}\"";
+
+            bool emailOpened = LogPackager.TryOpenEmailWithAttachment(_config.SupportEmail, subject, body, zipPath);
+            if (!emailOpened)
+            {
+                Clipboard.SetText(zipPath);
+                LogPackager.RevealZipInExplorer(zipPath);
+                MessageBox.Show(
+                    $"Signed ZIP created successfully:\n{zipPath}\n\nNo default desktop email client (Outlook/Thunderbird) was detected.\nThe ZIP file is highlighted in Explorer and its path was copied to your clipboard.",
+                    "WinPulse - Signed ZIP Ready", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Failed to package log: {ex.Message}", "WinPulse Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void VerifySignedZipDialog()
+    {
+        using var ofd = new OpenFileDialog
+        {
+            Title = "Select WinPulse Signed ZIP to Verify",
+            Filter = "ZIP Archives (*.zip)|*.zip",
+            InitialDirectory = Path.Combine(AppContext.BaseDirectory, "Logs")
+        };
+
+        if (ofd.ShowDialog() == DialogResult.OK)
+        {
+            var (isValid, report) = LogPackager.VerifySignedZip(ofd.FileName, _config.SigningSecret);
+            MessageBox.Show(report, isValid ? "Signature Verified" : "Integrity Check FAILED",
+                MessageBoxButtons.OK, isValid ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+        }
+    }
+
+    private void RestoreFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+
+    private void RefreshProcessList()
+    {
+        string? prevSelection = (_cmbProcesses.SelectedItem as ProcessItem)?.Name ?? _targetProcessName;
+        _cmbProcesses.Items.Clear();
+
+        var items = new List<(double Ram, ProcessItem Item)>();
+        int selfPid = Environment.ProcessId;
+
+        foreach (var p in Process.GetProcesses())
+        {
+            try
+            {
+                if (p.Id == selfPid) continue;
+                bool hasWindow = p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(p.MainWindowTitle);
+                if (!_chkShowBg.Checked && !hasWindow) continue;
+
+                double ramMb = Math.Round(p.WorkingSet64 / 1024.0 / 1024.0, 1);
+                string title = hasWindow ? p.MainWindowTitle.Trim() : "Background";
+                if (title.Length > 34) title = title[..33] + "~";
+
+                string display = $"{p.ProcessName} (PID {p.Id}) - {ramMb:F0}MB | {title}";
+                items.Add((ramMb, new ProcessItem(p.Id, p.ProcessName, display)));
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+
+        foreach (var entry in items.OrderByDescending(x => x.Ram))
+            _cmbProcesses.Items.Add(entry.Item);
+
+        if (_cmbProcesses.Items.Count > 0)
+        {
+            int idx = prevSelection != null
+                ? _cmbProcesses.Items.Cast<ProcessItem>().ToList().FindIndex(i => i.Name.Equals(prevSelection, StringComparison.OrdinalIgnoreCase))
+                : 0;
+            _cmbProcesses.SelectedIndex = idx >= 0 ? idx : 0;
+        }
+    }
+
+    private void StartMonitoringFromSelection()
+    {
+        if (_cmbProcesses.SelectedItem is not ProcessItem selected)
+        {
+            MessageBox.Show("Please select a target application first.", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        StartMonitoringTarget(selected.Name, selected.Pid);
+    }
+
+    private void StartMonitoringTarget(string procName, int? initialPid)
+    {
+        _targetProcessName = procName;
+        _boostEnabled = _chkBoost.Checked;
+        _autoReattachEnabled = _chkAutoReattach.Checked;
+        _notifier.AlertsEnabled = _chkAlerts.Checked;
+        SaveCurrentConfig();
+
+        _isMonitoring = true;
+        _sessionCts = new CancellationTokenSource();
+
+        _logWriter?.Dispose();
+        _logWriter = new DailyLogWriter();
+
+        _cmbProcesses.Enabled = false;
+        _btnRefresh.Enabled = false;
+        _chkShowBg.Enabled = false;
+        _btnToggleMonitor.Text = "Stop Monitoring";
+        _btnToggleMonitor.BackColor = Color.FromArgb(196, 43, 28);
+
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Started monitoring '{_targetProcessName}' | Alerts:{(_notifier.AlertsEnabled ? "ON" : "MUTED")} | Thresholds(Eth:{_config.EthernetPingWarnMs}ms, WiFi:{_config.WifiPingWarnMs}ms)", Color.DeepSkyBlue);
+
+        if (!string.IsNullOrWhiteSpace(_config.TargetAppLogPath))
+        {
+            var tailer = new ExternalLogTailer();
+            tailer.OnNewLogLine += line => AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [TARGET LOG] {line}", Color.Plum);
+            _ = Task.Run(() => tailer.RunAsync(_config.TargetAppLogPath, _sessionCts.Token));
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Tailing external app log: {_config.TargetAppLogPath}", Color.DeepSkyBlue);
+        }
+
+        _ = Task.Run(() => MonitoringSessionLoopAsync(initialPid, _targetProcessName, _sessionCts.Token));
+    }
+
+    private void StopMonitoring()
+    {
+        if (!_isMonitoring) return;
+
+        _isMonitoring = false;
+        _sessionCts?.Cancel();
+        _instanceCts?.Cancel();
+        _booster.RevertBoost();
+        Ui(() => _clickTracker.Stop());
+        _activePid = null;
+
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Boost reverted & monitoring stopped.", Color.DeepSkyBlue);
+
+        _logWriter?.Dispose();
+        _logWriter = null;
+
+        Ui(() =>
+        {
+            _cmbProcesses.Enabled = true;
+            _btnRefresh.Enabled = true;
+            _chkShowBg.Enabled = true;
+            _btnToggleMonitor.Text = "Start Monitoring";
+            _btnToggleMonitor.BackColor = Color.FromArgb(0, 120, 212);
+            _lblStatus.Text = "Status: Idle";
+            _lblStatus.ForeColor = Color.Black;
+        });
+    }
+
+    private void HandleLiveBoostToggle()
+    {
+        if (!_isMonitoring || _activePid == null) return;
+
+        if (_boostEnabled)
+        {
+            try
+            {
+                _booster.ApplyBoost(_activePid.Value, pinToPerformanceCores: true);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores (PID {_activePid.Value})", Color.MediumSpringGreen);
+            }
+            catch (Exception ex) { AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST ERROR] {ex.Message}", Color.Orange); }
+        }
+        else
+        {
+            _booster.RevertBoost();
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Reverted to normal priority & Windows scheduler.", Color.LightGray);
+        }
+    }
+
+    private async Task MonitoringSessionLoopAsync(int? initialPid, string procName, CancellationToken sessionToken)
+    {
+        int? nextPid = initialPid;
+
+        while (!sessionToken.IsCancellationRequested)
+        {
+            Process? proc = null;
+
+            if (nextPid.HasValue)
+            {
+                try { proc = Process.GetProcessById(nextPid.Value); } catch { }
+                nextPid = null;
+            }
+            else
+            {
+                proc = Process.GetProcessesByName(procName)
+                    .OrderByDescending(p => { try { return p.MainWindowHandle != IntPtr.Zero ? 1 : 0; } catch { return 0; } })
+                    .FirstOrDefault();
+            }
+
+            if (proc == null)
+            {
+                Ui(() =>
+                {
+                    _lblStatus.Text = $"Status: Waiting for '{procName}' to start...";
+                    _lblStatus.ForeColor = Color.DarkOrange;
+                    _lblMetrics.Text = "Auto-reattach active (checking every 2s)";
+                });
+
+                try { await Task.Delay(2000, sessionToken); }
+                catch (TaskCanceledException) { break; }
+                continue;
+            }
+
+            await MonitorSingleProcessInstanceAsync(proc, sessionToken);
+            proc.Dispose();
+
+            if (sessionToken.IsCancellationRequested) break;
+
+            if (!_autoReattachEnabled)
+            {
+                Ui(StopMonitoring);
+                break;
+            }
+
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [WATCHING] Waiting for '{procName}' to restart (Auto-Reattach active)...", Color.Gold);
+        }
+    }
+
+    private async Task MonitorSingleProcessInstanceAsync(Process proc, CancellationToken sessionToken)
+    {
+        _activePid = proc.Id;
+        _instanceCts = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+        var ct = _instanceCts.Token;
+
+        IntPtr mainHwnd = IntPtr.Zero;
+        try { mainHwnd = proc.MainWindowHandle; } catch { }
+
+        Ui(() =>
+        {
+            _clickTracker.Start(proc.Id, mainHwnd);
+            _lblStatus.Text = $"Status: Monitoring {proc.ProcessName} (PID {proc.Id})";
+            _lblStatus.ForeColor = Color.ForestGreen;
+            RefreshProcessList();
+        });
+
+        AppendLog(SystemResourceMonitor.GetEnvironmentHeader(proc), Color.LightSkyBlue);
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [ATTACHED] Tracking {proc.ProcessName} (PID {proc.Id})", Color.MediumSpringGreen);
+
+        if (_boostEnabled)
+        {
+            try
+            {
+                _booster.ApplyBoost(proc.Id, pinToPerformanceCores: true);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores (PID {proc.Id})", Color.MediumSpringGreen);
+            }
+            catch { }
+        }
+
+        var freezeWatchdog = new FreezeWatchdog();
+        freezeWatchdog.OnFreezeStarted += ev =>
+        {
+            _clickTracker.SetFreezeState(true);
+            AppendLog($"[{ev.StartTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE STARTED] {proc.ProcessName} | Cause: {ev.LikelyCause} | {ev.SystemState.ToShortString()} | AppRAM:{ev.AppRamMb}MB | GDI:{ev.GdiObjects}", Color.OrangeRed);
+            _notifier.SendWarning("ui_hang", $"App Frozen: {proc.ProcessName}", ev.LikelyCause, bypassCooldown: true);
+            _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "UI_FREEZE", Host = Environment.MachineName, Process = proc.ProcessName, ev.StartTime, ev.LikelyCause, ev.SystemState });
+        };
+        freezeWatchdog.OnFreezeEnded += ev =>
+        {
+            int freezeClicks = _clickTracker.ConsumeFreezeClickCount();
+            _clickTracker.SetFreezeState(false);
+            string clickNote = freezeClicks > 0 ? $" | UserClicksDuringFreeze: {freezeClicks}" : "";
+            AppendLog($"[{ev.EndTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE ENDED] Duration: {ev.DurationSeconds}s{clickNote} | {ev.SystemState.ToShortString()} | Cause: {ev.LikelyCause}", Color.Gold);
+        };
+        _ = Task.Run(() => freezeWatchdog.RunAsync(proc.Id, ct));
+
+        var crashReportCompleted = new TaskCompletionSource<bool>();
+        var crashMonitor = new CrashMonitor();
+        crashMonitor.Attach(proc);
+        crashMonitor.OnProcessTerminated += report =>
+        {
+            int clicksBeforeDeath = _clickTracker.ConsumeFreezeClickCount();
+            string clickLine = clicksBeforeDeath > 0
+                ? $"  User Input:   {clicksBeforeDeath} clicks on frozen window right before termination!\n"
+                : "";
+
+            string msg = $"\n[{report.Timestamp:dd-MM-yyyy HH:mm:ss}] [TERMINATED] {report.ProcessName} (PID {report.Pid})\n" +
+                         $"  Exit Reason:  {report.ExitClassification}\n" +
+                         $"  Root Cause:   {report.QuickSummary}\n" +
+                         $"  PC At Crash:  {report.SystemAtCrash.ToShortString()}\n" +
+                         clickLine +
+                         $"{report.CleanDeveloperDetails}\n";
+
+            AppendLog(msg, report.ExitCode == 0 ? Color.LightSkyBlue : Color.IndianRed);
+
+            if (report.ExitCode != 0)
+            {
+                _notifier.SendWarning("app_crash", $"App Crashed: {report.ProcessName}", report.ExitClassification, bypassCooldown: true);
+                _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "APP_CRASH", Host = Environment.MachineName, report });
+            }
+
+            _instanceCts.Cancel();
+            crashReportCompleted.TrySetResult(true);
+        };
+
+        string? gatewayIp = ProcessNetworkTracker.GetDefaultGatewayIp();
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try { proc.Refresh(); _clickTracker.UpdateTargetWindow(proc.MainWindowHandle); } catch { }
+
+                var sysState = SystemResourceMonitor.CaptureSnapshot(250);
+                var netLink = NetworkHealthMonitor.CheckActiveLink();
+                int pingThreshold = netLink.InterfaceType == "Wi-Fi" ? _config.WifiPingWarnMs : _config.EthernetPingWarnMs;
+
+                long? gwPing = null;
+                if (gatewayIp != null)
+                {
+                    try
+                    {
+                        using var p = new Ping();
+                        var r = await p.SendPingAsync(gatewayIp, 1000);
+                        if (r.Status == IPStatus.Success) gwPing = r.RoundtripTime;
+                    }
+                    catch { }
+                }
+
+                bool gwBad = gwPing == null || gwPing > pingThreshold;
+                if (gwBad || netLink.IsDegraded)
+                {
+                    string netReason = netLink.IsDegraded
+                        ? netLink.WarningReason
+                        : $"Router ({gatewayIp}) ping: {(gwPing.HasValue ? $"{gwPing}ms (>{pingThreshold}ms)" : "Disconnected")}";
+                    _notifier.SendWarning("gw_ping", "Local Network Degraded", netReason);
+                }
+
+                if (sysState.IsRamCritical)
+                    _notifier.SendWarning("pc_ram", "PC Memory Critically Low", $"Only {sysState.AvailableRamGb}GB RAM available ({sysState.RamLoadPercent}% used).");
+                else if (sysState.IsCpuSaturated)
+                    _notifier.SendWarning("pc_cpu", "PC CPU Overloaded", $"Total system CPU is at {sysState.SystemCpuPercent:F0}%.");
+
+                var endpoints = ProcessNetworkTracker.GetActiveRemoteEndpoints(proc.Id).Take(3).ToList();
+                var serverSummaries = new List<string>();
+
+                foreach (var (ip, port) in endpoints)
+                {
+                    var probe = await ProcessNetworkTracker.ProbeEndpointAsync(ip, port);
+                    long? bestLatency = probe.IcmpPingMs ?? probe.TcpConnectMs;
+                    serverSummaries.Add($"{ip}:{port}={(bestLatency.HasValue ? $"{bestLatency}ms" : "FAIL")}");
+
+                    if (!probe.IsReachable || bestLatency > _config.ServerPingWarnMs)
+                    {
+                        _notifier.SendWarning($"srv_{ip}", "Target Server Slow/Unreachable",
+                            $"Server {ip}:{port} latency: {(bestLatency.HasValue ? $"{bestLatency}ms" : "No response")}");
+                    }
+                }
+
+                AppHealthSnapshot health;
+                try { health = AppDiagnostics.InspectProcess(proc.Id); }
+                catch (ArgumentException) { break; }
+
+                string verdict = "OK";
+                Color lineColor = Color.Gainsboro;
+
+                if (sysState.IsRamCritical) { verdict = "CAUSE: PC RAM EXHAUSTED"; lineColor = Color.OrangeRed; }
+                else if (sysState.IsCpuSaturated) { verdict = "CAUSE: PC CPU SATURATED"; lineColor = Color.OrangeRed; }
+                else if (health.IsUiHung) { verdict = "CAUSE: APP UI FROZEN"; lineColor = Color.OrangeRed; }
+                else if (health.GdiObjects > 7000) { verdict = "CAUSE: APP GDI LEAK WARNING"; lineColor = Color.Gold; }
+                else if (netLink.IsDegraded) { verdict = $"CAUSE: {netLink.WarningReason.ToUpperInvariant()}"; lineColor = Color.Gold; }
+                else if (gwBad) { verdict = "CAUSE: LOCAL WIFI/CABLE"; lineColor = Color.Gold; }
+
+                string line = $"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] {sysState.ToShortString()} | " +
+                              $"Net:{netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | " +
+                              $"Servers:[{string.Join(", ", serverSummaries)}] | " +
+                              $"AppRAM:{health.PrivateMemoryMb}MB GDI:{health.GdiObjects} UI:{(health.IsUiHung ? "HUNG" : "OK")} --> [{verdict}]";
+
+                AppendLog(line, lineColor);
+                Ui(() => _lblMetrics.Text = $"{sysState.ToShortString()} | {netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | AppRAM:{health.PrivateMemoryMb}MB | GDI:{health.GdiObjects}");
+
+                await Task.Delay(TimeSpan.FromSeconds(60), ct);
+            }
+        }
+        catch (TaskCanceledException) { }
+
+        if (!sessionToken.IsCancellationRequested)
+            await Task.WhenAny(crashReportCompleted.Task, Task.Delay(4000, sessionToken));
+
+        _booster.RevertBoost();
+        Ui(() => _clickTracker.Stop());
+        _activePid = null;
+    }
+
+    private void AppendLog(string text, Color color)
+    {
+        _logWriter?.WriteLine(text);
+
+        Ui(() =>
+        {
+            _txtLog.SelectionStart = _txtLog.TextLength;
+            _txtLog.SelectionLength = 0;
+            _txtLog.SelectionColor = color;
+            _txtLog.AppendText(text + Environment.NewLine);
+            _txtLog.ScrollToCaret();
+        });
+    }
+
+    private void OpenCurrentLog()
+    {
+        string path = _logWriter?.CurrentLogPath ?? Path.Combine(AppContext.BaseDirectory, "Logs", $"WinPulse_{DateTime.Now:dd-MM-yyyy}.log");
+        if (File.Exists(path)) Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        else MessageBox.Show("No log file created yet for today.", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void Ui(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        if (InvokeRequired) BeginInvoke(action);
+        else action();
+    }
+}
