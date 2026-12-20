@@ -9,6 +9,7 @@ public class AppConfig
     public string SupportEmail { get; set; } = "support@company.com";
     public string WebhookUrl { get; set; } = "";
     public string SigningSecret { get; set; } = "WinPulse-Default-Integrity-Key-Change-In-Production";
+    public string UltimatePowerPlanGuid { get; set; } = "";
     public bool BoostEnabled { get; set; } = false;
     public bool AutoReattach { get; set; } = true;
     public bool AutoStartOnLaunch { get; set; } = true;

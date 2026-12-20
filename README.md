@@ -171,3 +171,4 @@ dotnet publish WinPulse.csproj -c Release -r win-arm64 --self-contained true -p:
 
 Released under the [MIT License](LICENSE).
 
+

@@ -336,11 +336,10 @@ public class MainForm : Form
         _isMonitoring = false;
         _sessionCts?.Cancel();
         _instanceCts?.Cancel();
-        _booster.RevertBoost();
         Ui(() => _clickTracker.Stop());
         _activePid = null;
 
-        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Boost reverted & monitoring stopped.", Color.DeepSkyBlue);
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Monitoring stopped. (Boost & Ultimate Power Plan kept active)", Color.DeepSkyBlue);
 
         _logWriter?.Dispose();
         _logWriter = null;
@@ -365,7 +364,8 @@ public class MainForm : Form
         {
             try
             {
-                _booster.ApplyBoost(_activePid.Value, pinToPerformanceCores: true);
+                _booster.ApplyBoost(_activePid.Value, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
+                if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
                 AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores (PID {_activePid.Value})", Color.MediumSpringGreen);
             }
             catch (Exception ex) { AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST ERROR] {ex.Message}", Color.Orange); }
@@ -450,7 +450,8 @@ public class MainForm : Form
         {
             try
             {
-                _booster.ApplyBoost(proc.Id, pinToPerformanceCores: true);
+                _booster.ApplyBoost(proc.Id, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
+                if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
                 AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores (PID {proc.Id})", Color.MediumSpringGreen);
             }
             catch { }
@@ -509,6 +510,7 @@ public class MainForm : Form
             while (!ct.IsCancellationRequested)
             {
                 try { proc.Refresh(); _clickTracker.UpdateTargetWindow(proc.MainWindowHandle); } catch { }
+                if (_boostEnabled) _booster.EnforceAntiEfficiencyMode(proc.Id, pinToPerformanceCores: true);
 
                 var sysState = SystemResourceMonitor.CaptureSnapshot(250);
                 var netLink = NetworkHealthMonitor.CheckActiveLink();
@@ -585,8 +587,6 @@ public class MainForm : Form
 
         if (!sessionToken.IsCancellationRequested)
             await Task.WhenAny(crashReportCompleted.Task, Task.Delay(4000, sessionToken));
-
-        _booster.RevertBoost();
         Ui(() => _clickTracker.Stop());
         _activePid = null;
     }
@@ -619,3 +619,4 @@ public class MainForm : Form
         else action();
     }
 }
+

@@ -7,6 +7,10 @@ public class ResourceBooster
 {
     private ProcessPriorityClass? _originalPriority;
     private int? _boostedPid;
+    private readonly PowerPlanManager _powerPlan = new();
+
+    public string LastPowerPlanStatus { get; private set; } = "Default";
+    public string? ActiveUltimatePlanGuid => _powerPlan.PersistedPlanGuid;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PROCESS_POWER_THROTTLING_STATE
@@ -19,6 +23,7 @@ public class ResourceBooster
     private const int ProcessPowerThrottling = 4;
     private const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
     private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+    private const uint PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetSystemCpuSetInformation(
@@ -88,33 +93,71 @@ public class ResourceBooster
         return $"{cores.Count} Logical Cores (Hybrid: {pCount} P-Threads, {eCount} E-Threads)";
     }
 
-    public bool ApplyBoost(int pid, bool pinToPerformanceCores = true)
+    public bool ApplyBoost(int pid, bool pinToPerformanceCores = true, bool enableUltimatePowerPlan = true, string? savedPowerPlanGuid = null)
     {
         using var proc = Process.GetProcessById(pid);
-        _originalPriority = proc.PriorityClass;
+        if (_boostedPid != pid)
+            _originalPriority = proc.PriorityClass;
         _boostedPid = pid;
 
-        proc.PriorityClass = ProcessPriorityClass.High;
+        EnforceOnProcess(proc, pinToPerformanceCores);
 
-        var throttling = new PROCESS_POWER_THROTTLING_STATE
+        if (enableUltimatePowerPlan)
+            LastPowerPlanStatus = _powerPlan.ActivateUltimatePerformance(savedPowerPlanGuid);
+
+        return true;
+    }
+
+    /// <summary>
+    /// يعيد فرض تعطيل وضع الكفاءة (EcoQoS / Effizienzmodus) والأولوية العالية لمنع ويندوز من خفضها تلقائياً
+    /// </summary>
+    public void EnforceAntiEfficiencyMode(int pid, bool pinToPerformanceCores = true)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            EnforceOnProcess(proc, pinToPerformanceCores);
+        }
+        catch { }
+    }
+
+    private static void EnforceOnProcess(Process proc, bool pinToPerformanceCores)
+    {
+        if (proc.PriorityClass != ProcessPriorityClass.High)
+            proc.PriorityClass = ProcessPriorityClass.High;
+
+        // 1. تعطيل وضع الكفاءة (EcoQoS / Efficiency Mode)
+        var ecoOff = new PROCESS_POWER_THROTTLING_STATE
         {
             Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
             StateMask = 0
         };
-        SetProcessInformation(proc.Handle, ProcessPowerThrottling, ref throttling, Marshal.SizeOf(throttling));
+        SetProcessInformation(proc.Handle, ProcessPowerThrottling, ref ecoOff, Marshal.SizeOf(ecoOff));
 
+        // 2. منع ويندوز 11 من تبطيء دقة المؤقتات (Timer Resolution Throttling)
+        var timerOff = new PROCESS_POWER_THROTTLING_STATE
+        {
+            Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+            StateMask = 0
+        };
+        SetProcessInformation(proc.Handle, ProcessPowerThrottling, ref timerOff, Marshal.SizeOf(timerOff));
+
+        // 3. توجيه العملية لأنوية الأداء العالي (P-Cores)
         if (pinToPerformanceCores)
         {
             uint[] pCores = GetPerformanceCoreCpuSetIds();
             if (pCores.Length > 0)
                 SetProcessDefaultCpuSets(proc.Handle, pCores, (uint)pCores.Length);
         }
-        return true;
     }
 
     public void RevertBoost()
     {
+        _powerPlan.Revert();
+        LastPowerPlanStatus = "Restored";
+
         if (_boostedPid == null) return;
         try
         {

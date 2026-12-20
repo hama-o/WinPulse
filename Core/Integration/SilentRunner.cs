@@ -56,7 +56,7 @@ public static class SilentRunner
 
                 if (cfg.BoostEnabled)
                 {
-                    try { booster.ApplyBoost(proc.Id, true); } catch { }
+                    try { booster.ApplyBoost(proc.Id, true, true, cfg.UltimatePowerPlanGuid); } catch { }
                 }
 
                 var freeze = new FreezeWatchdog();
@@ -116,6 +116,7 @@ public static class SilentRunner
                             try { using var p = new Ping(); var r = await p.SendPingAsync(gw, 1000); if (r.Status == IPStatus.Success) gwPing = r.RoundtripTime; } catch { }
                         }
 
+                        if (cfg.BoostEnabled) booster.EnforceAntiEfficiencyMode(proc.Id, true);
                         var health = AppDiagnostics.InspectProcess(proc.Id);
                         log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] {sys.ToShortString()} | Net:{net.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | AppRAM:{health.PrivateMemoryMb}MB GDI:{health.GdiObjects}");
                         await Task.Delay(TimeSpan.FromSeconds(60), instanceCts.Token);
@@ -125,11 +126,10 @@ public static class SilentRunner
 
                 if (!cts.Token.IsCancellationRequested)
                     await Task.WhenAny(crashDone.Task, Task.Delay(4000, cts.Token));
-
-                booster.RevertBoost();
             }
 
             if (!cfg.AutoReattach) break;
         }
     }
 }
+
