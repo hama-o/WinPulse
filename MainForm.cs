@@ -1,5 +1,7 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Net.NetworkInformation;
+using System.Text.Json;
 using WinPulse.Core.Alerts;
 using WinPulse.Core.Config;
 using WinPulse.Core.Diagnostics;
@@ -24,11 +26,12 @@ public class MainForm : Form
         DropDownStyle = ComboBoxStyle.DropDownList,
         DrawMode = DrawMode.OwnerDrawFixed,
         ItemHeight = 22,
-        Width = 420
+        Width = 380
     };
-    private readonly Button _btnRefresh = new() { Text = "Refresh", Width = 78, Height = 28 };
+    private readonly Button _btnRefresh = new() { Text = "Refresh", Width = 72, Height = 28 };
     private readonly CheckBox _chkShowBg = new() { Text = "Background Apps", AutoSize = true };
-    private readonly Button _btnAbout = new() { Text = "About / Guide", Width = 106, Height = 28 };
+    private readonly Button _btnConfig = new() { Text = "Config ▾", Width = 86, Height = 28 };
+    private readonly Button _btnAbout = new() { Text = "About / Guide", Width = 104, Height = 28 };
 
     private readonly Button _btnToggleMonitor = new() { Text = "Start Monitoring", Width = 132, Height = 32, BackColor = Color.FromArgb(0, 120, 212), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
     private readonly CheckBox _chkBoost = new() { Text = "Boost (P-Cores)", AutoSize = true };
@@ -54,6 +57,8 @@ public class MainForm : Form
         BorderStyle = BorderStyle.None
     };
 
+    private readonly ContextMenuStrip _configMenu = new();
+    private readonly ToolStripMenuItem _configPathItem = new() { Enabled = false };
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _trayAlertsItem;
     private readonly ResourceBooster _booster = new();
@@ -68,6 +73,7 @@ public class MainForm : Form
     private string? _targetProcessName;
     private int? _activePid;
     private bool _isMonitoring;
+    private bool _suppressConfigSave;
 
     private volatile bool _boostEnabled;
     private volatile bool _autoReattachEnabled = true;
@@ -84,10 +90,11 @@ public class MainForm : Form
         var topPanel = new Panel { Dock = DockStyle.Top, Height = 146, Padding = new Padding(12, 10, 12, 6) };
 
         var lblTarget = new Label { Text = "Target App:", Left = 12, Top = 15, AutoSize = true };
-        _cmbProcesses.Left = 88; _cmbProcesses.Top = 10;
-        _btnRefresh.Left = 516; _btnRefresh.Top = 10;
-        _chkShowBg.Left = 604; _chkShowBg.Top = 15;
-        _btnAbout.Left = 798; _btnAbout.Top = 10;
+        _cmbProcesses.Left = 84; _cmbProcesses.Top = 10;
+        _btnRefresh.Left = 472; _btnRefresh.Top = 10;
+        _chkShowBg.Left = 554; _chkShowBg.Top = 15;
+        _btnConfig.Left = 708; _btnConfig.Top = 10;
+        _btnAbout.Left = 800; _btnAbout.Top = 10;
 
         _btnToggleMonitor.Left = 12; _btnToggleMonitor.Top = 50;
         _chkBoost.Left = 152; _chkBoost.Top = 57;
@@ -103,7 +110,15 @@ public class MainForm : Form
         _lblStatus.Left = 12; _lblStatus.Top = 94;
         _lblMetrics.Left = 12; _lblMetrics.Top = 118;
 
-        // رسم أيقونة كل تطبيق داخل القائمة المنسدلة
+        // قائمة زر Config
+        _configMenu.Items.Add(_configPathItem);
+        _configMenu.Items.Add(new ToolStripSeparator());
+        _configMenu.Items.Add("Load Config File (.json)...", null, (_, _) => LoadExternalConfigDialog());
+        _configMenu.Items.Add("Edit Current Config (Notepad)", null, (_, _) => EditCurrentConfigInNotepad());
+        _configMenu.Items.Add("Reload Current Config", null, (_, _) => ReloadCurrentConfig());
+        _configMenu.Opening += (_, _) => _configPathItem.Text = $"Active: {AppConfig.DefaultPath}";
+        _btnConfig.Click += (_, _) => _configMenu.Show(_btnConfig, new Point(0, _btnConfig.Height));
+
         _cmbProcesses.DrawItem += (_, e) =>
         {
             if (e.Index < 0 || e.Index >= _cmbProcesses.Items.Count) return;
@@ -124,7 +139,7 @@ public class MainForm : Form
 
         topPanel.Controls.AddRange(new Control[]
         {
-            lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg, _btnAbout,
+            lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg, _btnConfig, _btnAbout,
             _btnToggleMonitor, _chkBoost, _chkAutoReattach, _chkAutoStart, _chkAlerts,
             _btnSendLog, _btnVerifyZip, _btnOpenLog, _btnHideTray,
             _lblStatus, _lblMetrics
@@ -136,6 +151,7 @@ public class MainForm : Form
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("Show WinPulse", null, (_, _) => RestoreFromTray());
         trayMenu.Items.Add("Send Signed Log (ZIP)", null, (_, _) => SendSignedLog());
+        trayMenu.Items.Add("Load Config File...", null, (_, _) => LoadExternalConfigDialog());
         trayMenu.Items.Add("About / User Guide", null, (_, _) => ShowAboutDialog());
         _trayAlertsItem = new ToolStripMenuItem("Popup Alerts (Sound & Toast)") { Checked = true, CheckOnClick = true };
         _trayAlertsItem.CheckedChanged += (_, _) => { _chkAlerts.Checked = _trayAlertsItem.Checked; };
@@ -191,7 +207,61 @@ public class MainForm : Form
         };
 
         RefreshProcessList();
-        Shown += (_, _) => ApplyLoadedConfig();
+        Shown += (_, _) => ApplyLoadedConfig(allowAutoStart: true);
+    }
+
+    private void LoadExternalConfigDialog()
+    {
+        using var ofd = new OpenFileDialog
+        {
+            Title = "Select WinPulse Configuration File (.json)",
+            Filter = "JSON Config (*.json)|*.json|All Files (*.*)|*.*"
+        };
+
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            string raw = File.ReadAllText(ofd.FileName);
+            var parsed = JsonSerializer.Deserialize<AppConfig>(raw);
+            if (parsed == null)
+                throw new InvalidDataException("Config file is empty or invalid.");
+
+            if (_isMonitoring) StopMonitoring();
+            parsed.Save(AppConfig.DefaultPath);
+            ApplyLoadedConfig(allowAutoStart: parsed.AutoStartOnLaunch);
+
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CONFIG] Imported '{ofd.FileName}' -> saved to '{AppConfig.DefaultPath}' (Target: '{_config.TargetProcessName}', ClientId: '{_config.EffectiveClientId}')", Color.MediumSpringGreen);
+            MessageBox.Show(
+                $"Configuration loaded and saved to:\n{AppConfig.DefaultPath}\n\nTarget App: {(string.IsNullOrWhiteSpace(_config.TargetProcessName) ? "(none)" : _config.TargetProcessName)}\nClient ID: {_config.EffectiveClientId}",
+                "WinPulse - Config Loaded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Invalid configuration file:\n{ex.Message}", "WinPulse Config Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void EditCurrentConfigInNotepad()
+    {
+        if (!File.Exists(AppConfig.DefaultPath))
+            _config.Save(AppConfig.DefaultPath);
+
+        try
+        {
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{AppConfig.DefaultPath}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not open Notepad: {ex.Message}", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ReloadCurrentConfig()
+    {
+        if (_isMonitoring) StopMonitoring();
+        ApplyLoadedConfig(allowAutoStart: true);
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CONFIG] Reloaded '{AppConfig.DefaultPath}' (Target: '{_config.TargetProcessName}', ClientId: '{_config.EffectiveClientId}')", Color.DeepSkyBlue);
     }
 
     private void ShowAboutDialog()
@@ -211,28 +281,46 @@ public class MainForm : Form
         }
     }
 
-    private void ApplyLoadedConfig()
+    private void ApplyLoadedConfig(bool allowAutoStart)
     {
-        _config = AppConfig.Load();
-        _chkBoost.Checked = _config.BoostEnabled;
-        _boostEnabled = _config.BoostEnabled;
-        _chkAutoReattach.Checked = _config.AutoReattach;
-        _autoReattachEnabled = _config.AutoReattach;
-        _chkAutoStart.Checked = _config.AutoStartOnLaunch;
-        _chkAlerts.Checked = _config.AlertsEnabled;
-        _notifier.AlertsEnabled = _config.AlertsEnabled;
-        _trayAlertsItem.Checked = _config.AlertsEnabled;
-
-        if (_config.AutoStartOnLaunch && !string.IsNullOrWhiteSpace(_config.TargetProcessName))
+        _suppressConfigSave = true;
+        try
         {
-            var running = Process.GetProcessesByName(_config.TargetProcessName).FirstOrDefault();
-            StartMonitoringTarget(_config.TargetProcessName, running?.Id);
-            running?.Dispose();
+            _config = AppConfig.Load();
+            _chkBoost.Checked = _config.BoostEnabled;
+            _boostEnabled = _config.BoostEnabled;
+            _chkAutoReattach.Checked = _config.AutoReattach;
+            _autoReattachEnabled = _config.AutoReattach;
+            _chkAutoStart.Checked = _config.AutoStartOnLaunch;
+            _chkAlerts.Checked = _config.AlertsEnabled;
+            _notifier.AlertsEnabled = _config.AlertsEnabled;
+            _trayAlertsItem.Checked = _config.AlertsEnabled;
+
+            if (!string.IsNullOrWhiteSpace(_config.TargetProcessName))
+            {
+                _targetProcessName = _config.TargetProcessName;
+                RefreshProcessList();
+            }
+        }
+        finally
+        {
+            _suppressConfigSave = false;
+        }
+
+        if (allowAutoStart && _config.AutoStartOnLaunch && !string.IsNullOrWhiteSpace(_config.TargetProcessName))
+        {
+            var candidates = Process.GetProcessesByName(_config.TargetProcessName);
+            int? windowedPid = candidates
+                .OrderByDescending(p => { try { return p.MainWindowHandle != IntPtr.Zero ? 1 : 0; } catch { return 0; } })
+                .FirstOrDefault()?.Id;
+            foreach (var c in candidates) c.Dispose();
+            StartMonitoringTarget(_config.TargetProcessName, windowedPid);
         }
     }
 
     private void SaveCurrentConfig()
     {
+        if (_suppressConfigSave) return;
         if (!string.IsNullOrWhiteSpace(_targetProcessName))
             _config.TargetProcessName = _targetProcessName;
         _config.BoostEnabled = _boostEnabled;
@@ -259,13 +347,20 @@ public class MainForm : Form
             string subject = $"WinPulse Forensic Report - {Environment.MachineName} ({DateTime.Now:dd-MM-yyyy})";
             string body = $"Attached is the cryptographically signed WinPulse diagnostic archive from {Environment.MachineName}.\nVerify integrity with: WinPulse.exe --verify \"{Path.GetFileName(zipPath)}\"";
 
-            bool emailOpened = LogPackager.TryOpenEmailWithAttachment(_config.SupportEmail, subject, body, zipPath);
-            if (!emailOpened)
+            var fileDrop = new StringCollection { zipPath };
+            Clipboard.SetFileDropList(fileDrop);
+
+            var mode = LogPackager.OpenEmailClientSmart(_config.SupportEmail, subject, body + "\n\n(Press Ctrl+V to paste the signed ZIP attachment)", zipPath);
+            if (mode == EmailLaunchMode.MailtoClipboard)
             {
-                Clipboard.SetText(zipPath);
-                LogPackager.RevealZipInExplorer(zipPath);
                 MessageBox.Show(
-                    $"Signed ZIP created successfully:\n{zipPath}\n\nNo default desktop email client (Outlook/Thunderbird) was detected.\nThe ZIP file is highlighted in Explorer and its path was copied to your clipboard.",
+                    $"Your email compose window has been opened and the signed ZIP file is copied to your clipboard.\n\nJust press Ctrl + V inside the email to attach:\n{Path.GetFileName(zipPath)}",
+                    "WinPulse - Press Ctrl+V to Attach ZIP", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else if (mode == EmailLaunchMode.ExplorerFallback)
+            {
+                MessageBox.Show(
+                    $"Signed ZIP created and copied to clipboard:\n{zipPath}\n\nThe file is also highlighted in Explorer.",
                     "WinPulse - Signed ZIP Ready", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
@@ -294,9 +389,12 @@ public class MainForm : Form
 
     private void RestoreFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
 
-    private void RefreshProcessList()
+    private void RefreshProcessList(string? preferredTargetName = null)
     {
-        string? prevSelection = (_cmbProcesses.SelectedItem as ProcessItem)?.Name ?? _targetProcessName;
+        string? prevSelection = preferredTargetName
+            ?? (_isMonitoring ? _targetProcessName : null)
+            ?? (_cmbProcesses.SelectedItem as ProcessItem)?.Name
+            ?? _targetProcessName;
         DisposeProcessIcons();
         _cmbProcesses.Items.Clear();
 
@@ -313,7 +411,7 @@ public class MainForm : Form
 
                 double ramMb = Math.Round(p.WorkingSet64 / 1024.0 / 1024.0, 1);
                 string title = hasWindow ? p.MainWindowTitle.Trim() : "Background";
-                if (title.Length > 34) title = title[..33] + "~";
+                if (title.Length > 30) title = title[..29] + "~";
 
                 Icon? appIcon = null;
                 try
@@ -334,12 +432,24 @@ public class MainForm : Form
         foreach (var entry in items.OrderByDescending(x => x.Ram))
             _cmbProcesses.Items.Add(entry.Item);
 
-        if (_cmbProcesses.Items.Count > 0)
+        if (!string.IsNullOrWhiteSpace(prevSelection))
         {
-            int idx = prevSelection != null
-                ? _cmbProcesses.Items.Cast<ProcessItem>().ToList().FindIndex(i => i.Name.Equals(prevSelection, StringComparison.OrdinalIgnoreCase))
-                : 0;
-            _cmbProcesses.SelectedIndex = idx >= 0 ? idx : 0;
+            int idx = _cmbProcesses.Items.Cast<ProcessItem>().ToList()
+                .FindIndex(i => i.Name.Equals(prevSelection, StringComparison.OrdinalIgnoreCase));
+
+            if (idx >= 0)
+            {
+                _cmbProcesses.SelectedIndex = idx;
+            }
+            else
+            {
+                _cmbProcesses.Items.Insert(0, new ProcessItem(0, prevSelection, $"{prevSelection} (Not running - Waiting...)", null));
+                _cmbProcesses.SelectedIndex = 0;
+            }
+        }
+        else if (_cmbProcesses.Items.Count > 0)
+        {
+            _cmbProcesses.SelectedIndex = 0;
         }
     }
 
@@ -350,7 +460,7 @@ public class MainForm : Form
             MessageBox.Show("Please select a target application first.", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        StartMonitoringTarget(selected.Name, selected.Pid);
+        StartMonitoringTarget(selected.Name, selected.Pid > 0 ? selected.Pid : null);
     }
 
     private void StartMonitoringTarget(string procName, int? initialPid)
@@ -362,6 +472,7 @@ public class MainForm : Form
         SaveCurrentConfig();
 
         _isMonitoring = true;
+        _clickTracker.Start(0, IntPtr.Zero);
         _sessionCts = new CancellationTokenSource();
 
         _logWriter?.Dispose();
@@ -372,6 +483,7 @@ public class MainForm : Form
         _chkShowBg.Enabled = false;
         _btnToggleMonitor.Text = "Stop Monitoring";
         _btnToggleMonitor.BackColor = Color.FromArgb(196, 43, 28);
+        RefreshProcessList(_targetProcessName);
 
         AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Started monitoring '{_targetProcessName}' | Alerts:{(_notifier.AlertsEnabled ? "ON" : "MUTED")} | Thresholds(Eth:{_config.EthernetPingWarnMs}ms, WiFi:{_config.WifiPingWarnMs}ms)", Color.DeepSkyBlue);
 
@@ -393,7 +505,7 @@ public class MainForm : Form
         _isMonitoring = false;
         _sessionCts?.Cancel();
         _instanceCts?.Cancel();
-        Ui(() => _clickTracker.Stop());
+        _clickTracker.UpdateTarget(0, IntPtr.Zero);
         _activePid = null;
 
         AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SYSTEM] Monitoring stopped. (Boost & Ultimate Power Plan kept active)", Color.DeepSkyBlue);
@@ -415,7 +527,7 @@ public class MainForm : Form
 
     private void HandleLiveBoostToggle()
     {
-        if (!_isMonitoring || _activePid == null) return;
+        if (_suppressConfigSave || !_isMonitoring || _activePid == null) return;
 
         if (_boostEnabled)
         {
@@ -423,14 +535,14 @@ public class MainForm : Form
             {
                 _booster.ApplyBoost(_activePid.Value, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
                 if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
-                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores + Power:{_booster.LastPowerPlanStatus} (PID {_activePid.Value})", Color.MediumSpringGreen);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled {_booster.LastBoostSummary} (PID {_activePid.Value})", Color.MediumSpringGreen);
             }
             catch (Exception ex) { AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST ERROR] {ex.Message}", Color.Orange); }
         }
         else
         {
             _booster.RevertBoost();
-            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Reverted priority, P-Cores & original Windows Power Plan.", Color.LightGray);
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Reverted priority, P-Cores, I/O, GPU preference & original Windows Power Plan.", Color.LightGray);
         }
     }
 
@@ -494,7 +606,7 @@ public class MainForm : Form
 
         Ui(() =>
         {
-            _clickTracker.Start(proc.Id, mainHwnd);
+            _clickTracker.UpdateTarget(proc.Id, mainHwnd);
             _lblStatus.Text = $"Status: Monitoring {proc.ProcessName} (PID {proc.Id})";
             _lblStatus.ForeColor = Color.ForestGreen;
             RefreshProcessList();
@@ -509,7 +621,7 @@ public class MainForm : Form
             {
                 _booster.ApplyBoost(proc.Id, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
                 if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
-                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled High Priority + P-Cores + Power:{_booster.LastPowerPlanStatus} (PID {proc.Id})", Color.MediumSpringGreen);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled {_booster.LastBoostSummary} (PID {proc.Id})", Color.MediumSpringGreen);
             }
             catch { }
         }
@@ -517,6 +629,7 @@ public class MainForm : Form
         var freezeWatchdog = new FreezeWatchdog();
         freezeWatchdog.OnFreezeStarted += ev =>
         {
+            try { proc.Refresh(); _clickTracker.UpdateTargetWindow(proc.MainWindowHandle); } catch { }
             _clickTracker.SetFreezeState(true);
             AppendLog($"[{ev.StartTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE STARTED] {proc.ProcessName} | Cause: {ev.LikelyCause} | {ev.SystemState.ToShortString()} | AppRAM:{ev.AppRamMb}MB | GDI:{ev.GdiObjects}", Color.OrangeRed);
             _notifier.SendWarning("ui_hang", $"App Frozen: {proc.ProcessName}", ev.LikelyCause, bypassCooldown: true);
@@ -645,7 +758,7 @@ public class MainForm : Form
         if (!sessionToken.IsCancellationRequested)
             await Task.WhenAny(crashReportCompleted.Task, Task.Delay(4000, sessionToken));
 
-        Ui(() => _clickTracker.Stop());
+        _clickTracker.UpdateTarget(0, IntPtr.Zero);
         _activePid = null;
     }
 
@@ -677,4 +790,6 @@ public class MainForm : Form
         else action();
     }
 }
+
+
 

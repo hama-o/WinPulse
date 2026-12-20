@@ -17,6 +17,37 @@ public class HardwareAndDiagnosticsTests
     }
 
     [Fact]
+    public void ResourceBooster_AppliesKernelBoostAndRevertsCleanly()
+    {
+        var booster = new ResourceBooster();
+        try
+        {
+            bool ok = booster.ApplyBoost(
+                Environment.ProcessId,
+                pinToPerformanceCores: true,
+                enableUltimatePowerPlan: false,
+                enableGpuPreference: false);
+
+            Assert.True(ok);
+            Assert.Contains("Anti-EcoQoS", booster.LastBoostSummary);
+            Assert.Contains("IO:", booster.LastBoostSummary);
+        }
+        finally
+        {
+            booster.RevertBoost();
+        }
+    }
+
+    [Fact]
+    public void PowerPlanManager_ReadsActivePowerSchemeGuid()
+    {
+        Guid? activeScheme = PowerPlanManager.GetActivePowerSchemeGuid();
+
+        Assert.True(activeScheme.HasValue);
+        Assert.NotEqual(Guid.Empty, activeScheme.Value);
+    }
+
+    [Fact]
     public void SystemResourceMonitor_CapturesValidSystemMetrics()
     {
         var snap = SystemResourceMonitor.CaptureSnapshot(50);

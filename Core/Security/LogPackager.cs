@@ -4,8 +4,16 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace WinPulse.Core.Security;
+
+public enum EmailLaunchMode
+{
+    MapiAttached,
+    MailtoClipboard,
+    ExplorerFallback
+}
 
 public record LogSignatureManifest(
     string LogFileName,
@@ -118,7 +126,73 @@ public static class LogPackager
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload)));
     }
 
-    // --- Windows Simple MAPI لفتح الإيميل مع إرفاق ملف الـ ZIP تلقائياً ---
+    /// <summary>
+    /// يتحقق مما إذا كان عميل MAPI الكلاسيكي (مثل Classic Outlook مع بروفايل أو Thunderbird) مهيأ فعلاً
+    /// حتى لا يظهر خطأ "You need to create a Microsoft Outlook profile" لمستخدمي New Outlook
+    /// </summary>
+    private static bool IsClassicMapiClientReady()
+    {
+        try
+        {
+            // إذا كان المستخدم يعتمد New Outlook (تطبيق Store / AppX) كعميل mailto الافتراضي، لا نستخدم MAPI
+            using var userChoice = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\mailto\UserChoice");
+            string progId = userChoice?.GetValue("ProgId")?.ToString() ?? "";
+            if (progId.Contains("AppX", StringComparison.OrdinalIgnoreCase) ||
+                progId.Contains("OutlookForWindows", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string? mapiClient = Registry.CurrentUser.OpenSubKey(@"Software\Clients\Mail")?.GetValue(null)?.ToString()
+                              ?? Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Clients\Mail")?.GetValue(null)?.ToString();
+
+            if (string.IsNullOrWhiteSpace(mapiClient)) return false;
+
+            if (mapiClient.Contains("Outlook", StringComparison.OrdinalIgnoreCase))
+            {
+                // التأكد من وجود بروفايل واحد على الأقل في Outlook الكلاسيكي
+                string[] profilePaths =
+                {
+                    @"Software\Microsoft\Office\16.0\Outlook\Profiles",
+                    @"Software\Microsoft\Office\15.0\Outlook\Profiles",
+                    @"Software\Microsoft\Windows NT\CurrentVersion\Windows Messaging Subsystem\Profiles"
+                };
+
+                foreach (var path in profilePaths)
+                {
+                    using var key = Registry.CurrentUser.OpenSubKey(path);
+                    if (key != null && key.SubKeyCount > 0)
+                        return true;
+                }
+                return false;
+            }
+
+            // عملاء آخرون مثل Thunderbird يدعمون MAPI مباشرة
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static EmailLaunchMode OpenEmailClientSmart(string toEmail, string subject, string body, string zipPath)
+    {
+        if (IsClassicMapiClientReady() && TryOpenEmailWithAttachment(toEmail, subject, body, zipPath))
+            return EmailLaunchMode.MapiAttached;
+
+        // لـ New Outlook وبقية تطبيقات البريد الحديثة: نفتح نافذة الرسالة بـ mailto: والملف جاهز للصق عبر Ctrl+V
+        try
+        {
+            string mailto = $"mailto:{Uri.EscapeDataString(toEmail ?? "")}?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
+            Process.Start(new ProcessStartInfo(mailto) { UseShellExecute = true });
+            return EmailLaunchMode.MailtoClipboard;
+        }
+        catch
+        {
+            RevealZipInExplorer(zipPath);
+            return EmailLaunchMode.ExplorerFallback;
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     private struct MapiMessage
     {
@@ -188,7 +262,7 @@ public static class LogPackager
             {
                 var recip = new MapiRecipDesc
                 {
-                    recipClass = 1, // MAPI_TO
+                    recipClass = 1,
                     name = toEmail,
                     address = $"SMTP:{toEmail}"
                 };
@@ -198,7 +272,6 @@ public static class LogPackager
                 msg.recips = recipPtr;
             }
 
-            // MAPI_LOGON_UI (0x1) | MAPI_DIALOG (0x8)
             int result = MAPISendMail(IntPtr.Zero, IntPtr.Zero, ref msg, 0x00000001 | 0x00000008, 0);
             return result == 0;
         }

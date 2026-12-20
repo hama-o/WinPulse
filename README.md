@@ -19,6 +19,7 @@ When a desktop application freezes, lags, or crashes at a client site, IT teams 
 
 ### 1. Hybrid CPU & Priority Boosting (`P-Cores` / `E-Cores` Aware)
 - Elevates the target application to `High` priority (safely avoiding `Realtime` system lockups).
+- Elevates **I/O Priority** (NtSetInformationProcess), locks **Memory Priority** (MEMORY_PRIORITY_NORMAL = 5) to prevent paging freezes, enforces **Dynamic Priority Boost**, and registers **High-Performance GPU** preference (UserGpuPreferences).
 - Disables Windows `EcoQoS` / Power Throttling via `SetProcessInformation` so Windows 11 does not demote foreground workloads to efficiency cores.
 - Queries CPU topology via `GetSystemCpuSetInformation` and pins the target process to Performance Cores (**P-Cores**) via `SetProcessDefaultCpuSets` on hybrid Intel/ARM64 processors, while gracefully using all cores on uniform AMD/Intel CPUs.
 - Automatically reverts priority, CPU sets, and throttling policies when monitoring stops or WinPulse exits.
@@ -170,6 +171,7 @@ dotnet publish WinPulse.csproj -c Release -r win-arm64 --self-contained true -p:
 ## License
 
 Released under the [MIT License](LICENSE).
+
 
 
 
