@@ -19,8 +19,10 @@ public class AppConfigTests : IDisposable
         string cfgPath = Path.Combine(_tempDir, "winpulse_config.json");
         var original = new AppConfig
         {
+            ClientId = "CUST-402",
             TargetProcessName = "ClientApp",
             TargetAppLogPath = @"C:\Apps\ClientApp\app.log",
+            CustomLogDirectory = @"D:\CustomLogs",
             SupportEmail = "support@example.com",
             BoostEnabled = true,
             AlertsEnabled = false,
@@ -32,8 +34,12 @@ public class AppConfigTests : IDisposable
         original.Save(cfgPath);
         var loaded = AppConfig.Load(cfgPath);
 
+        Assert.Equal("CUST-402", loaded.ClientId);
+        Assert.Equal("CUST-402", loaded.EffectiveClientId);
         Assert.Equal("ClientApp", loaded.TargetProcessName);
         Assert.Equal(@"C:\Apps\ClientApp\app.log", loaded.TargetAppLogPath);
+        Assert.Equal(@"D:\CustomLogs", loaded.CustomLogDirectory);
+        Assert.Equal(@"D:\CustomLogs", loaded.EffectiveLogsDirectory);
         Assert.Equal("support@example.com", loaded.SupportEmail);
         Assert.True(loaded.BoostEnabled);
         Assert.False(loaded.AlertsEnabled);
@@ -53,6 +59,7 @@ public class AppConfigTests : IDisposable
         Assert.Equal(10, loaded.EthernetPingWarnMs);
         Assert.Equal(25, loaded.WifiPingWarnMs);
         Assert.True(loaded.AutoReattach);
+        Assert.Equal(Environment.MachineName, loaded.EffectiveClientId);
     }
 
     public void Dispose()
@@ -60,4 +67,3 @@ public class AppConfigTests : IDisposable
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
 }
-

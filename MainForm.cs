@@ -244,7 +244,7 @@ public class MainForm : Form
 
     private void SendSignedLog()
     {
-        string logPath = _logWriter?.CurrentLogPath ?? Path.Combine(AppContext.BaseDirectory, "Logs", $"WinPulse_{DateTime.Now:dd-MM-yyyy}.log");
+        string logPath = _logWriter?.CurrentLogPath ?? Path.Combine(_config.EffectiveLogsDirectory, $"WinPulse_{DateTime.Now:dd-MM-yyyy}.log");
         if (!File.Exists(logPath))
         {
             MessageBox.Show("No log file exists for today yet.", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -281,7 +281,7 @@ public class MainForm : Form
         {
             Title = "Select WinPulse Signed ZIP to Verify",
             Filter = "ZIP Archives (*.zip)|*.zip",
-            InitialDirectory = Path.Combine(AppContext.BaseDirectory, "Logs")
+            InitialDirectory = _config.EffectiveLogsDirectory
         };
 
         if (ofd.ShowDialog() == DialogResult.OK)
@@ -365,7 +365,7 @@ public class MainForm : Form
         _sessionCts = new CancellationTokenSource();
 
         _logWriter?.Dispose();
-        _logWriter = new DailyLogWriter();
+        _logWriter = new DailyLogWriter(string.IsNullOrWhiteSpace(_config.CustomLogDirectory) ? null : _config.CustomLogDirectory);
 
         _cmbProcesses.Enabled = false;
         _btnRefresh.Enabled = false;
@@ -520,7 +520,7 @@ public class MainForm : Form
             _clickTracker.SetFreezeState(true);
             AppendLog($"[{ev.StartTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE STARTED] {proc.ProcessName} | Cause: {ev.LikelyCause} | {ev.SystemState.ToShortString()} | AppRAM:{ev.AppRamMb}MB | GDI:{ev.GdiObjects}", Color.OrangeRed);
             _notifier.SendWarning("ui_hang", $"App Frozen: {proc.ProcessName}", ev.LikelyCause, bypassCooldown: true);
-            _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "UI_FREEZE", Host = Environment.MachineName, Process = proc.ProcessName, ev.StartTime, ev.LikelyCause, ev.SystemState });
+            _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "UI_FREEZE", ClientId = _config.EffectiveClientId, Host = Environment.MachineName, Process = proc.ProcessName, ev.StartTime, ev.LikelyCause, ev.SystemState });
         };
         freezeWatchdog.OnFreezeEnded += ev =>
         {
@@ -553,7 +553,7 @@ public class MainForm : Form
             if (report.ExitCode != 0)
             {
                 _notifier.SendWarning("app_crash", $"App Crashed: {report.ProcessName}", report.ExitClassification, bypassCooldown: true);
-                _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "APP_CRASH", Host = Environment.MachineName, report });
+                _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "APP_CRASH", ClientId = _config.EffectiveClientId, Host = Environment.MachineName, report });
             }
 
             _instanceCts.Cancel();
@@ -665,7 +665,7 @@ public class MainForm : Form
 
     private void OpenCurrentLog()
     {
-        string path = _logWriter?.CurrentLogPath ?? Path.Combine(AppContext.BaseDirectory, "Logs", $"WinPulse_{DateTime.Now:dd-MM-yyyy}.log");
+        string path = _logWriter?.CurrentLogPath ?? Path.Combine(_config.EffectiveLogsDirectory, $"WinPulse_{DateTime.Now:dd-MM-yyyy}.log");
         if (File.Exists(path)) Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         else MessageBox.Show("No log file created yet for today.", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -677,3 +677,4 @@ public class MainForm : Form
         else action();
     }
 }
+

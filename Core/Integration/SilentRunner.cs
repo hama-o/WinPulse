@@ -17,7 +17,7 @@ public static class WebhookClient
     {
         if (string.IsNullOrWhiteSpace(webhookUrl)) return;
         try { await _http.PostAsJsonAsync(webhookUrl, payload); }
-        catch { /* لا يوقف المراقبة أبداً إذا كان السيرفر غير متاح */ }
+        catch { /* Never interrupt monitoring if webhook is unreachable */ }
     }
 }
 
@@ -25,12 +25,14 @@ public static class SilentRunner
 {
     public static async Task RunAsync(AppConfig cfg)
     {
-        using var log = new DailyLogWriter();
+        string? customDir = string.IsNullOrWhiteSpace(cfg.CustomLogDirectory) ? null : cfg.CustomLogDirectory;
+        using var log = new DailyLogWriter(customDir);
         var booster = new ResourceBooster();
         using var cts = new CancellationTokenSource();
 
+        string clientId = cfg.EffectiveClientId;
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-        log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SILENT AGENT] Started for '{cfg.TargetProcessName}' | Webhook: {(string.IsNullOrWhiteSpace(cfg.WebhookUrl) ? "OFF" : "ON")}");
+        log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [SILENT AGENT] ClientId:{clientId} | Target:'{cfg.TargetProcessName}' | LogDir:{log.LogsDirectory} | Webhook:{(string.IsNullOrWhiteSpace(cfg.WebhookUrl) ? "OFF" : "ON")}");
 
         if (!string.IsNullOrWhiteSpace(cfg.TargetAppLogPath))
         {
@@ -52,7 +54,7 @@ public static class SilentRunner
             {
                 using var instanceCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
                 log.WriteLine(SystemResourceMonitor.GetEnvironmentHeader(proc));
-                log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [ATTACHED] Tracking {proc.ProcessName} (PID {proc.Id})");
+                log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [ATTACHED] ClientId:{clientId} | Tracking {proc.ProcessName} (PID {proc.Id})");
 
                 if (cfg.BoostEnabled)
                 {
@@ -66,9 +68,10 @@ public static class SilentRunner
                     _ = WebhookClient.PostEventAsync(cfg.WebhookUrl, new
                     {
                         EventType = "UI_FREEZE",
+                        ClientId = clientId,
                         Host = Environment.MachineName,
                         Process = proc.ProcessName,
-                        ev.StartTime,
+                        TimestampUtc = DateTime.UtcNow,
                         ev.LikelyCause,
                         ev.SystemState.SystemCpuPercent,
                         ev.SystemState.AvailableRamGb,
@@ -89,7 +92,9 @@ public static class SilentRunner
                         _ = WebhookClient.PostEventAsync(cfg.WebhookUrl, new
                         {
                             EventType = "APP_CRASH",
+                            ClientId = clientId,
                             Host = Environment.MachineName,
+                            TimestampUtc = DateTime.UtcNow,
                             report.ProcessName,
                             report.Pid,
                             report.ExitCode,
@@ -110,6 +115,8 @@ public static class SilentRunner
                     {
                         var sys = SystemResourceMonitor.CaptureSnapshot(250);
                         var net = NetworkHealthMonitor.CheckActiveLink();
+                        int pingThreshold = net.InterfaceType == "Wi-Fi" ? cfg.WifiPingWarnMs : cfg.EthernetPingWarnMs;
+
                         long? gwPing = null;
                         if (gw != null)
                         {
@@ -118,7 +125,34 @@ public static class SilentRunner
 
                         if (cfg.BoostEnabled) booster.EnforceAntiEfficiencyMode(proc.Id, true);
                         var health = AppDiagnostics.InspectProcess(proc.Id);
-                        log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] {sys.ToShortString()} | Net:{net.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | AppRAM:{health.PrivateMemoryMb}MB GDI:{health.GdiObjects}");
+
+                        string status = "OK";
+                        if (sys.IsRamCritical) status = "PC_RAM_EXHAUSTED";
+                        else if (sys.IsCpuSaturated) status = "PC_CPU_SATURATED";
+                        else if (health.IsUiHung) status = "APP_UI_FROZEN";
+                        else if (health.GdiObjects > 7000) status = "GDI_LEAK_WARNING";
+                        else if (net.IsDegraded || gwPing == null || gwPing > pingThreshold) status = "NETWORK_DEGRADED";
+
+                        log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [{clientId}] {sys.ToShortString()} | Net:{net.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | AppRAM:{health.PrivateMemoryMb}MB GDI:{health.GdiObjects} --> [{status}]");
+
+                        _ = WebhookClient.PostEventAsync(cfg.WebhookUrl, new
+                        {
+                            EventType = "HEARTBEAT",
+                            ClientId = clientId,
+                            Host = Environment.MachineName,
+                            Process = proc.ProcessName,
+                            TimestampUtc = DateTime.UtcNow,
+                            Status = status,
+                            sys.SystemCpuPercent,
+                            sys.AvailableRamGb,
+                            sys.RamLoadPercent,
+                            GatewayPingMs = gwPing,
+                            Network = net.ToShortString(),
+                            AppRamMb = health.PrivateMemoryMb,
+                            health.GdiObjects,
+                            health.IsUiHung
+                        });
+
                         await Task.Delay(TimeSpan.FromSeconds(60), instanceCts.Token);
                     }
                 }
@@ -132,4 +166,3 @@ public static class SilentRunner
         }
     }
 }
-

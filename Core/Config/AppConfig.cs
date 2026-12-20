@@ -4,8 +4,10 @@ namespace WinPulse.Core.Config;
 
 public class AppConfig
 {
+    public string ClientId { get; set; } = "";
     public string TargetProcessName { get; set; } = "";
     public string TargetAppLogPath { get; set; } = "";
+    public string CustomLogDirectory { get; set; } = "";
     public string SupportEmail { get; set; } = "support@company.com";
     public string WebhookUrl { get; set; } = "";
     public string SigningSecret { get; set; } = "WinPulse-Default-Integrity-Key-Change-In-Production";
@@ -19,6 +21,12 @@ public class AppConfig
     public int ServerPingWarnMs { get; set; } = 120;
 
     public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "winpulse_config.json");
+
+    public string EffectiveClientId => string.IsNullOrWhiteSpace(ClientId) ? Environment.MachineName : ClientId;
+
+    public string EffectiveLogsDirectory => string.IsNullOrWhiteSpace(CustomLogDirectory)
+        ? Path.Combine(AppContext.BaseDirectory, "Logs")
+        : CustomLogDirectory;
 
     public static AppConfig Load(string? path = null)
     {

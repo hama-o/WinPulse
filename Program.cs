@@ -16,13 +16,16 @@ static class Program
         if (args.Length > 0)
         {
             AttachConsole(-1);
-            var cfg = AppConfig.Load();
+
+            string? configPath = GetArgValue(args, "--config");
+            var cfg = AppConfig.Load(configPath);
 
             // التحقق من عدم التلاعب بملف الـ ZIP
-            int verifyIdx = Array.FindIndex(args, a => a.Equals("--verify", StringComparison.OrdinalIgnoreCase));
-            if (verifyIdx >= 0 && verifyIdx + 1 < args.Length)
+            string? verifyZip = GetArgValue(args, "--verify");
+            if (!string.IsNullOrWhiteSpace(verifyZip))
             {
-                var (isValid, report) = LogPackager.VerifySignedZip(args[verifyIdx + 1], cfg.SigningSecret);
+                string secret = GetArgValue(args, "--secret") ?? cfg.SigningSecret;
+                var (isValid, report) = LogPackager.VerifySignedZip(verifyZip, secret);
                 Console.WriteLine("\n" + report);
                 Environment.Exit(isValid ? 0 : 1);
                 return;
@@ -31,21 +34,22 @@ static class Program
             // الوضع الصامت للمطورين (Sidecar Agent)
             if (args.Any(a => a.Equals("--silent", StringComparison.OrdinalIgnoreCase)))
             {
-                for (int i = 0; i < args.Length; i++)
-                {
-                    if (args[i].Equals("--target", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                        cfg.TargetProcessName = args[++i];
-                    else if (args[i].Equals("--webhook", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                        cfg.WebhookUrl = args[++i];
-                    else if (args[i].Equals("--applog", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                        cfg.TargetAppLogPath = args[++i];
-                    else if (args[i].Equals("--boost", StringComparison.OrdinalIgnoreCase))
-                        cfg.BoostEnabled = true;
-                }
+                string? target = GetArgValue(args, "--target");
+                string? webhook = GetArgValue(args, "--webhook");
+                string? applog = GetArgValue(args, "--applog");
+                string? logdir = GetArgValue(args, "--logdir");
+                string? clientId = GetArgValue(args, "--client-id");
+
+                if (!string.IsNullOrWhiteSpace(target)) cfg.TargetProcessName = target;
+                if (!string.IsNullOrWhiteSpace(webhook)) cfg.WebhookUrl = webhook;
+                if (!string.IsNullOrWhiteSpace(applog)) cfg.TargetAppLogPath = applog;
+                if (!string.IsNullOrWhiteSpace(logdir)) cfg.CustomLogDirectory = logdir;
+                if (!string.IsNullOrWhiteSpace(clientId)) cfg.ClientId = clientId;
+                if (args.Any(a => a.Equals("--boost", StringComparison.OrdinalIgnoreCase))) cfg.BoostEnabled = true;
 
                 if (string.IsNullOrWhiteSpace(cfg.TargetProcessName))
                 {
-                    Console.WriteLine("Usage: WinPulse.exe --silent --target <ProcessName> [--webhook <URL>] [--applog <Path>] [--boost]");
+                    Console.WriteLine("Usage: WinPulse.exe --silent --target <ProcessName> [--client-id <ID>] [--logdir <Dir>] [--webhook <URL>] [--applog <Path>] [--config <JsonPath>] [--boost]");
                     return;
                 }
 
@@ -57,5 +61,15 @@ static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new MainForm());
+    }
+
+    private static string? GetArgValue(string[] args, string flag)
+    {
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals(flag, StringComparison.OrdinalIgnoreCase))
+                return args[i + 1];
+        }
+        return null;
     }
 }
