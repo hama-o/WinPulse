@@ -28,6 +28,7 @@ public static class SilentRunner
         string? customDir = string.IsNullOrWhiteSpace(cfg.CustomLogDirectory) ? null : cfg.CustomLogDirectory;
         using var log = new DailyLogWriter(customDir);
         var booster = new ResourceBooster();
+        var turbo = new TurboBooster();
         using var cts = new CancellationTokenSource();
 
         string clientId = cfg.EffectiveClientId;
@@ -127,6 +128,7 @@ public static class SilentRunner
                         }
 
                         if (cfg.BoostEnabled) booster.EnforceAntiEfficiencyModeOnTree(proc.Id, true);
+                        if (cfg.TurboBoostEnabled) turbo.Activate(proc.Id, true);
                         var health = AppDiagnostics.InspectProcess(proc.Id);
 
                         string status = "OK";
@@ -165,8 +167,10 @@ public static class SilentRunner
                     await Task.WhenAny(crashDone.Task, Task.Delay(4000, cts.Token));
             }
 
+            turbo.Revert();
             if (!cfg.AutoReattach) break;
         }
     }
 }
+
 

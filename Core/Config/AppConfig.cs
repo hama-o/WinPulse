@@ -13,6 +13,7 @@ public class AppConfig
     public string SigningSecret { get; set; } = "WinPulse-Default-Integrity-Key-Change-In-Production";
     public string UltimatePowerPlanGuid { get; set; } = "";
     public bool BoostEnabled { get; set; } = false;
+    public bool TurboBoostEnabled { get; set; } = false;
     public bool AutoReattach { get; set; } = true;
     public bool AutoStartOnLaunch { get; set; } = true;
     public bool AlertsEnabled { get; set; } = true;
@@ -58,4 +59,5 @@ public class AppConfig
         catch { }
     }
 }
+
 

@@ -38,6 +38,7 @@ public class MainForm : Form
     private readonly CheckBox _chkAutoReattach = new() { Text = "Auto-Reattach", AutoSize = true, Checked = true };
     private readonly CheckBox _chkAutoStart = new() { Text = "Auto-Start", AutoSize = true, Checked = true };
     private readonly CheckBox _chkAlerts = new() { Text = "Popup Alerts", AutoSize = true, Checked = true };
+    private readonly CheckBox _chkTurbo = new() { Text = "Turbo (0.5ms + Isolate BG)", AutoSize = true, ForeColor = Color.DarkRed, Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
 
     private readonly Button _btnSendLog = new() { Text = "Send Log (ZIP)", Width = 104, Height = 32, BackColor = Color.FromArgb(16, 124, 16), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
     private readonly Button _btnVerifyZip = new() { Text = "Verify ZIP", Width = 78, Height = 32 };
@@ -62,6 +63,7 @@ public class MainForm : Form
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _trayAlertsItem;
     private readonly ResourceBooster _booster = new();
+    private readonly TurboBooster _turboBooster = new();
     private readonly AlertNotifier _notifier = new();
     private readonly UserClickTracker _clickTracker = new();
 
@@ -76,6 +78,7 @@ public class MainForm : Form
     private bool _suppressConfigSave;
 
     private volatile bool _boostEnabled;
+    private volatile bool _turboEnabled;
     private volatile bool _autoReattachEnabled = true;
 
     public MainForm()
@@ -109,6 +112,7 @@ public class MainForm : Form
 
         _lblStatus.Left = 12; _lblStatus.Top = 94;
         _lblMetrics.Left = 12; _lblMetrics.Top = 118;
+        _chkTurbo.Left = 564; _chkTurbo.Top = 92;
 
         // قائمة زر Config
         _configMenu.Items.Add(_configPathItem);
@@ -140,7 +144,7 @@ public class MainForm : Form
         topPanel.Controls.AddRange(new Control[]
         {
             lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg, _btnConfig, _btnAbout,
-            _btnToggleMonitor, _chkBoost, _chkAutoReattach, _chkAutoStart, _chkAlerts,
+            _btnToggleMonitor, _chkBoost, _chkTurbo, _chkAutoReattach, _chkAutoStart, _chkAlerts,
             _btnSendLog, _btnVerifyZip, _btnOpenLog, _btnHideTray,
             _lblStatus, _lblMetrics
         });
@@ -181,6 +185,7 @@ public class MainForm : Form
         _btnToggleMonitor.Click += (_, _) => { if (_isMonitoring) StopMonitoring(); else StartMonitoringFromSelection(); };
 
         _chkBoost.CheckedChanged += (_, _) => { _boostEnabled = _chkBoost.Checked; SaveCurrentConfig(); HandleLiveBoostToggle(); };
+        _chkTurbo.CheckedChanged += (_, _) => { _turboEnabled = _chkTurbo.Checked; SaveCurrentConfig(); HandleLiveTurboToggle(); };
         _chkAutoReattach.CheckedChanged += (_, _) => { _autoReattachEnabled = _chkAutoReattach.Checked; SaveCurrentConfig(); };
         _chkAutoStart.CheckedChanged += (_, _) => SaveCurrentConfig();
         _chkAlerts.CheckedChanged += (_, _) =>
@@ -324,6 +329,7 @@ public class MainForm : Form
         if (!string.IsNullOrWhiteSpace(_targetProcessName))
             _config.TargetProcessName = _targetProcessName;
         _config.BoostEnabled = _boostEnabled;
+        _config.TurboBoostEnabled = _turboEnabled;
         _config.AutoReattach = _autoReattachEnabled;
         _config.AutoStartOnLaunch = _chkAutoStart.Checked;
         _config.AlertsEnabled = _chkAlerts.Checked;
@@ -546,6 +552,22 @@ public class MainForm : Form
         }
     }
 
+    private void HandleLiveTurboToggle()
+    {
+        if (_suppressConfigSave || !_isMonitoring || _activePid == null) return;
+
+        if (_turboEnabled)
+        {
+            string summary = _turboBooster.Activate(_activePid.Value, isolateBackgroundApps: true);
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [TURBO] Activated {summary}", Color.HotPink);
+        }
+        else
+        {
+            _turboBooster.Revert();
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [TURBO] Reverted kernel timer & un-throttled background apps.", Color.LightGray);
+        }
+    }
+
     private async Task MonitoringSessionLoopAsync(int? initialPid, string procName, CancellationToken sessionToken)
     {
         int? nextPid = initialPid;
@@ -614,6 +636,7 @@ public class MainForm : Form
 
         AppendLog(SystemResourceMonitor.GetEnvironmentHeader(proc), Color.LightSkyBlue);
         AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [ATTACHED] Tracking {proc.ProcessName} (PID {proc.Id})", Color.MediumSpringGreen);
+        if (_turboEnabled) { string ts = _turboBooster.Activate(proc.Id, isolateBackgroundApps: true); AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [TURBO] Activated {ts}", Color.HotPink); }
 
         if (_boostEnabled)
         {
@@ -706,6 +729,7 @@ public class MainForm : Form
             {
                 try { proc.Refresh(); _clickTracker.UpdateTargetWindow(proc.MainWindowHandle); } catch { }
                 if (_boostEnabled) _booster.EnforceAntiEfficiencyModeOnTree(proc.Id, pinToPerformanceCores: true);
+                if (_turboEnabled) _turboBooster.IsolateBackgroundApps(proc.Id);
 
                 var sysState = SystemResourceMonitor.CaptureSnapshot(250);
                 var netLink = NetworkHealthMonitor.CheckActiveLink();
@@ -823,6 +847,7 @@ public class MainForm : Form
         else action();
     }
 }
+
 
 
 

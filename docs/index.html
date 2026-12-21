@@ -236,6 +236,7 @@
 
         <div class="checks">
           <label><input id="boostEnabled" type="checkbox" checked /> Enable Boost (P-Cores + Ultimate Performance + Anti-EcoQoS)</label>
+          <label><input id="turboEnabled" type="checkbox" /> Enable Turbo Mode (0.5ms Kernel Timer + Isolate BG Apps)</label>
           <label><input id="autoReattach" type="checkbox" checked /> Auto-Reattach on Restart</label>
           <label><input id="autoStart" type="checkbox" checked /> Auto-Start on Launch</label>
           <label><input id="alertsEnabled" type="checkbox" checked /> Popup Toast Alerts</label>
@@ -345,6 +346,7 @@
         SigningSecret: document.getElementById('signingSecret').value.trim(),
         UltimatePowerPlanGuid: "",
         BoostEnabled: document.getElementById('boostEnabled').checked,
+        TurboBoostEnabled: document.getElementById('turboEnabled').checked,
         AutoReattach: document.getElementById('autoReattach').checked,
         AutoStartOnLaunch: document.getElementById('autoStart').checked,
         AlertsEnabled: document.getElementById('alertsEnabled').checked,
@@ -362,6 +364,7 @@
       if (cfg.WebhookUrl) args.push('--webhook', `"${cfg.WebhookUrl}"`);
       if (cfg.TargetAppLogPath) args.push('--applog', `"${cfg.TargetAppLogPath}"`);
       if (cfg.BoostEnabled) args.push('--boost');
+      if (cfg.TurboBoostEnabled) args.push('--turbo');
       return args.join(' ');
     }
 
@@ -560,4 +563,5 @@ subprocess.Popen(
   </script>
 </body>
 </html>
+
 

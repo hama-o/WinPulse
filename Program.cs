@@ -46,6 +46,7 @@ static class Program
                 if (!string.IsNullOrWhiteSpace(logdir)) cfg.CustomLogDirectory = logdir;
                 if (!string.IsNullOrWhiteSpace(clientId)) cfg.ClientId = clientId;
                 if (args.Any(a => a.Equals("--boost", StringComparison.OrdinalIgnoreCase))) cfg.BoostEnabled = true;
+                if (args.Any(a => a.Equals("--turbo", StringComparison.OrdinalIgnoreCase))) cfg.TurboBoostEnabled = true;
 
                 if (string.IsNullOrWhiteSpace(cfg.TargetProcessName))
                 {
@@ -73,3 +74,4 @@ static class Program
         return null;
     }
 }
+
