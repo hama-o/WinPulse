@@ -350,7 +350,8 @@
         AlertsEnabled: document.getElementById('alertsEnabled').checked,
         EthernetPingWarnMs: parseInt(document.getElementById('ethPing').value, 10) || 10,
         WifiPingWarnMs: parseInt(document.getElementById('wifiPing').value, 10) || 25,
-        ServerPingWarnMs: parseInt(document.getElementById('srvPing').value, 10) || 120
+        ServerPingWarnMs: parseInt(document.getElementById('srvPing').value, 10) || 120,
+        SlowLoadWarnSeconds: parseInt(document.getElementById('slowLoadSec').value, 10) || 4
       };
     }
 
@@ -559,3 +560,4 @@ subprocess.Popen(
   </script>
 </body>
 </html>
+

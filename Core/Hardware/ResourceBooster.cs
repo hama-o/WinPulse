@@ -6,6 +6,7 @@ namespace WinPulse.Core.Hardware;
 
 public class ResourceBooster
 {
+    private readonly Dictionary<int, ProcessPriorityClass> _originalPriorities = new();
     private ProcessPriorityClass? _originalPriority;
     private int? _boostedPid;
     private string? _gpuPrefExePath;
@@ -328,6 +329,56 @@ public class ResourceBooster
         }
     }
 
+    public bool ApplyBoostToTree(
+        int rootPid,
+        bool pinToPerformanceCores = true,
+        bool enableUltimatePowerPlan = true,
+        string? savedPowerPlanGuid = null,
+        bool enableGpuPreference = true)
+    {
+        bool ok = ApplyBoost(rootPid, pinToPerformanceCores, enableUltimatePowerPlan, savedPowerPlanGuid, enableGpuPreference);
+        var pids = ProcessTreeHelper.GetProcessTreePids(rootPid);
+        int boostedCount = 1;
+
+        foreach (int pid in pids)
+        {
+            if (pid == rootPid) continue;
+            try
+            {
+                using var child = Process.GetProcessById(pid);
+                if (!_originalPriorities.ContainsKey(pid))
+                    _originalPriorities[pid] = child.PriorityClass;
+                EnforceOnProcess(child, pinToPerformanceCores);
+                boostedCount++;
+            }
+            catch { }
+        }
+
+        if (boostedCount > 1)
+            LastBoostSummary = $"{LastBoostSummary} + Tree:{boostedCount} procs";
+
+        return ok;
+    }
+
+    public int EnforceAntiEfficiencyModeOnTree(int rootPid, bool pinToPerformanceCores = true)
+    {
+        var pids = ProcessTreeHelper.GetProcessTreePids(rootPid);
+        int count = 0;
+        foreach (int pid in pids)
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                if (pid != rootPid && !_originalPriorities.ContainsKey(pid))
+                    _originalPriorities[pid] = proc.PriorityClass;
+                EnforceOnProcess(proc, pinToPerformanceCores);
+                count++;
+            }
+            catch { }
+        }
+        return count;
+    }
+
     public void RevertBoost()
     {
         _powerPlan.Revert();
@@ -358,8 +409,24 @@ public class ResourceBooster
         catch (ArgumentException) { }
         finally
         {
+            foreach (var kvp in _originalPriorities)
+            {
+                try
+                {
+                    using var child = Process.GetProcessById(kvp.Key);
+                    child.PriorityClass = kvp.Value;
+                    SetProcessDefaultCpuSets(child.Handle, null, 0);
+                    int ioNorm = IoPriorityNormal;
+                    NtSetInformationProcess(child.Handle, ProcessIoPriority, ref ioNorm, sizeof(int));
+                    var th = new PROCESS_POWER_THROTTLING_STATE { Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask = 0, StateMask = 0 };
+                    SetProcessInformation(child.Handle, ProcessPowerThrottling, ref th, Marshal.SizeOf(th));
+                }
+                catch { }
+            }
+            _originalPriorities.Clear();
             _boostedPid = null;
             _originalPriority = null;
         }
     }
 }
+

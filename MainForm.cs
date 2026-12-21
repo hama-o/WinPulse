@@ -533,7 +533,7 @@ public class MainForm : Form
         {
             try
             {
-                _booster.ApplyBoost(_activePid.Value, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
+                _booster.ApplyBoostToTree(_activePid.Value, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
                 if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
                 AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled {_booster.LastBoostSummary} (PID {_activePid.Value})", Color.MediumSpringGreen);
             }
@@ -619,7 +619,7 @@ public class MainForm : Form
         {
             try
             {
-                _booster.ApplyBoost(proc.Id, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
+                _booster.ApplyBoostToTree(proc.Id, pinToPerformanceCores: true, enableUltimatePowerPlan: true, savedPowerPlanGuid: _config.UltimatePowerPlanGuid);
                 if (!string.IsNullOrWhiteSpace(_booster.ActiveUltimatePlanGuid)) { _config.UltimatePowerPlanGuid = _booster.ActiveUltimatePlanGuid; SaveCurrentConfig(); }
                 AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [BOOST] Enabled {_booster.LastBoostSummary} (PID {proc.Id})", Color.MediumSpringGreen);
             }
@@ -643,6 +643,28 @@ public class MainForm : Form
             AppendLog($"[{ev.EndTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE ENDED] Duration: {ev.DurationSeconds}s{clickNote} | {ev.SystemState.ToShortString()} | Cause: {ev.LikelyCause}", Color.Gold);
         };
         _ = Task.Run(() => freezeWatchdog.RunAsync(proc.Id, ct));
+
+        var slowLoadWatchdog = new SlowLoadWatchdog();
+        slowLoadWatchdog.OnSlowLoadDetected += ev =>
+        {
+            AppendLog($"[{ev.Timestamp:dd-MM-yyyy HH:mm:ss}] [SLOW LOAD {ev.DurationSeconds}s] {proc.ProcessName} ({ev.TriggerType}) --> CAUSE: {ev.RootCause} | {ev.ForensicSummary}", Color.Orange);
+            _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new
+            {
+                EventType = "SLOW_LOAD",
+                ClientId = _config.EffectiveClientId,
+                Host = Environment.MachineName,
+                Process = proc.ProcessName,
+                ev.Timestamp,
+                ev.DurationSeconds,
+                ev.TriggerType,
+                ev.RootCause,
+                ev.ForensicSummary,
+                ev.PeakLoad,
+                ev.GatewayPingMs,
+                ev.ServerProbeSummary
+            });
+        };
+        _ = Task.Run(() => slowLoadWatchdog.RunAsync(proc.Id, _config, ct));
 
         var crashReportCompleted = new TaskCompletionSource<bool>();
         var crashMonitor = new CrashMonitor();
@@ -674,13 +696,16 @@ public class MainForm : Form
         };
 
         string? gatewayIp = ProcessNetworkTracker.GetDefaultGatewayIp();
+        var loadPrevState = new Dictionary<int, (TimeSpan Cpu, ulong IoBytes)>();
+        var loadSw = Stopwatch.StartNew();
+        ProcessTreeHelper.CaptureTreeLoadSnapshot(proc.Id, loadPrevState, 0);
 
         try
         {
             while (!ct.IsCancellationRequested)
             {
                 try { proc.Refresh(); _clickTracker.UpdateTargetWindow(proc.MainWindowHandle); } catch { }
-                if (_boostEnabled) _booster.EnforceAntiEfficiencyMode(proc.Id, pinToPerformanceCores: true);
+                if (_boostEnabled) _booster.EnforceAntiEfficiencyModeOnTree(proc.Id, pinToPerformanceCores: true);
 
                 var sysState = SystemResourceMonitor.CaptureSnapshot(250);
                 var netLink = NetworkHealthMonitor.CheckActiveLink();
@@ -712,7 +737,15 @@ public class MainForm : Form
                 else if (sysState.IsCpuSaturated)
                     _notifier.SendWarning("pc_cpu", "PC CPU Overloaded", $"Total system CPU is at {sysState.SystemCpuPercent:F0}%.");
 
-                var endpoints = ProcessNetworkTracker.GetActiveRemoteEndpoints(proc.Id).Take(3).ToList();
+                var treePids = ProcessTreeHelper.GetProcessTreePids(proc.Id);
+                var appLoad = ProcessTreeHelper.CaptureTreeLoadSnapshot(proc.Id, loadPrevState, loadSw.Elapsed.TotalSeconds);
+                loadSw.Restart();
+
+                var endpoints = treePids
+                    .SelectMany(pid => ProcessNetworkTracker.GetActiveRemoteEndpoints(pid))
+                    .Distinct()
+                    .Take(3)
+                    .ToList();
                 var serverSummaries = new List<string>();
 
                 foreach (var (ip, port) in endpoints)
@@ -745,10 +778,10 @@ public class MainForm : Form
                 string line = $"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] {sysState.ToShortString()} | " +
                               $"Net:{netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | " +
                               $"Servers:[{string.Join(", ", serverSummaries)}] | " +
-                              $"AppRAM:{health.PrivateMemoryMb}MB GDI:{health.GdiObjects} UI:{(health.IsUiHung ? "HUNG" : "OK")} --> [{verdict}]";
+                              $"{appLoad.ToShortString()} GDI:{health.GdiObjects} UI:{(health.IsUiHung ? "HUNG" : "OK")} --> [{verdict}]";
 
                 AppendLog(line, lineColor);
-                Ui(() => _lblMetrics.Text = $"{sysState.ToShortString()} | {netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | AppRAM:{health.PrivateMemoryMb}MB | GDI:{health.GdiObjects}");
+                Ui(() => _lblMetrics.Text = $"{sysState.ToShortString()} | {netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | {appLoad.ToShortString()} | GDI:{health.GdiObjects}");
 
                 await Task.Delay(TimeSpan.FromSeconds(60), ct);
             }
@@ -790,6 +823,7 @@ public class MainForm : Form
         else action();
     }
 }
+
 
 
 

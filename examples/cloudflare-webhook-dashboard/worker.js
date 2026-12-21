@@ -19,14 +19,14 @@ export default {
         const entry = { ...data, receivedAt: new Date().toISOString() };
 
         memoryClients.set(clientId, entry);
-        if (data.EventType === "APP_CRASH" || data.EventType === "UI_FREEZE") {
+        if (data.EventType === "APP_CRASH" || data.EventType === "UI_FREEZE" || data.EventType === "SLOW_LOAD") {
           memoryIncidents.unshift(entry);
           if (memoryIncidents.length > 50) memoryIncidents.pop();
         }
 
         if (env.WINPULSE_KV) {
           await env.WINPULSE_KV.put(`client:${clientId}`, JSON.stringify(entry), { expirationTtl: 86400 });
-          if (data.EventType === "APP_CRASH" || data.EventType === "UI_FREEZE") {
+          if (data.EventType === "APP_CRASH" || data.EventType === "UI_FREEZE" || data.EventType === "SLOW_LOAD") {
             const list = JSON.parse((await env.WINPULSE_KV.get("incidents")) || "[]");
             list.unshift(entry);
             await env.WINPULSE_KV.put("incidents", JSON.stringify(list.slice(0, 50)));
@@ -73,7 +73,7 @@ export default {
           <td>${esc(i.receivedAt)}</td>
           <td><strong>${esc(i.ClientId || i.Host)}</strong></td>
           <td>${esc(i.EventType)}</td>
-          <td>${esc(i.LikelyCause || i.ExitClassification || "-")}</td>
+          <td>${esc(i.RootCause || i.LikelyCause || i.ExitClassification || "-")}</td>
         </tr>`).join("");
 
       const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="15">
@@ -97,3 +97,4 @@ export default {
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
 }
+

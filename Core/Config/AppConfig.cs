@@ -19,6 +19,7 @@ public class AppConfig
     public int EthernetPingWarnMs { get; set; } = 10;
     public int WifiPingWarnMs { get; set; } = 25;
     public int ServerPingWarnMs { get; set; } = 120;
+    public int SlowLoadWarnSeconds { get; set; } = 4;
 
     public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "winpulse_config.json");
 
@@ -57,3 +58,4 @@ public class AppConfig
         catch { }
     }
 }
+

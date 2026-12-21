@@ -58,7 +58,7 @@ public static class SilentRunner
 
                 if (cfg.BoostEnabled)
                 {
-                    try { booster.ApplyBoost(proc.Id, true, true, cfg.UltimatePowerPlanGuid); } catch { }
+                    try { booster.ApplyBoostToTree(proc.Id, true, true, cfg.UltimatePowerPlanGuid); } catch { }
                 }
 
                 var freeze = new FreezeWatchdog();
@@ -80,6 +80,9 @@ public static class SilentRunner
                     });
                 };
                 _ = Task.Run(() => freeze.RunAsync(proc.Id, instanceCts.Token));
+                var slowLoad = new SlowLoadWatchdog();
+                slowLoad.OnSlowLoadDetected += ev => { log.WriteLine($"[{ev.Timestamp:dd-MM-yyyy HH:mm:ss}] [SLOW LOAD {ev.DurationSeconds}s] {proc.ProcessName} --> CAUSE: {ev.RootCause} | {ev.ForensicSummary}"); _ = WebhookClient.PostEventAsync(cfg.WebhookUrl, new { EventType = "SLOW_LOAD", ClientId = clientId, Host = Environment.MachineName, Process = proc.ProcessName, ev.DurationSeconds, ev.RootCause, ev.ForensicSummary, ev.PeakLoad }); };
+                _ = Task.Run(() => slowLoad.RunAsync(proc.Id, cfg, instanceCts.Token));
 
                 var crashDone = new TaskCompletionSource<bool>();
                 var crash = new CrashMonitor();
@@ -123,7 +126,7 @@ public static class SilentRunner
                             try { using var p = new Ping(); var r = await p.SendPingAsync(gw, 1000); if (r.Status == IPStatus.Success) gwPing = r.RoundtripTime; } catch { }
                         }
 
-                        if (cfg.BoostEnabled) booster.EnforceAntiEfficiencyMode(proc.Id, true);
+                        if (cfg.BoostEnabled) booster.EnforceAntiEfficiencyModeOnTree(proc.Id, true);
                         var health = AppDiagnostics.InspectProcess(proc.Id);
 
                         string status = "OK";
@@ -166,3 +169,4 @@ public static class SilentRunner
         }
     }
 }
+

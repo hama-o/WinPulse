@@ -172,6 +172,7 @@ dotnet publish WinPulse.csproj -c Release -r win-arm64 --self-contained true -p:
 
 Released under the [MIT License](LICENSE).
 
-
-
+### Process Tree & Slow-Load Forensics (v1.4.0)
+- **Full Process Tree Support (ProcessTreeHelper):** Automatically tracks and boosts the target process **and all its child subprocesses** (Electron, WebView2, DB workers), aggregates total AppCPU%, AppIO, and TreeRAM, and inspects TCP endpoints across the entire tree.
+- **Slow-Load Root-Cause Watchdog (SlowLoadWatchdog):** Detects async slow loads exceeding SlowLoadWarnSeconds (default 4s) via wait-cursor and sustained CPU/I/O bursts, then pinpoints the exact bottleneck (SLOW DATABASE QUERY / BACKEND WAIT, REMOTE SERVER / DB LATENCY, LOCAL NETWORK, APP LOCAL CPU/IO, or PC HARDWARE).
 

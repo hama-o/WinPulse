@@ -75,3 +75,4 @@ public class HardwareAndDiagnosticsTests
         Assert.True(snap.ThreadCount > 0);
     }
 }
+
