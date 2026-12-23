@@ -38,6 +38,7 @@ public class MainForm : Form
     private readonly CheckBox _chkAutoReattach = new() { Text = "Auto-Reattach", AutoSize = true, Checked = true };
     private readonly CheckBox _chkAutoStart = new() { Text = "Auto-Start", AutoSize = true, Checked = true };
     private readonly CheckBox _chkAlerts = new() { Text = "Popup Alerts", AutoSize = true, Checked = true };
+    private readonly CheckBox _chkCrashDump = new() { Text = "Crash Dumps (.dmp)", AutoSize = true, ForeColor = Color.FromArgb(136, 23, 152), Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
     private readonly CheckBox _chkTurbo = new() { Text = "Turbo (0.5ms + Isolate BG)", AutoSize = true, ForeColor = Color.DarkRed, Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
 
     private readonly Button _btnSendLog = new() { Text = "Send Log (ZIP)", Width = 104, Height = 32, BackColor = Color.FromArgb(16, 124, 16), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
@@ -80,6 +81,8 @@ public class MainForm : Form
     private volatile bool _boostEnabled;
     private volatile bool _turboEnabled;
     private volatile bool _autoReattachEnabled = true;
+    private volatile bool _crashDumpEnabled;
+    private string? _armedCrashDumpExe;
 
     public MainForm()
     {
@@ -112,6 +115,7 @@ public class MainForm : Form
 
         _lblStatus.Left = 12; _lblStatus.Top = 94;
         _lblMetrics.Left = 12; _lblMetrics.Top = 118;
+        _chkCrashDump.Left = 772; _chkCrashDump.Top = 92;
         _chkTurbo.Left = 564; _chkTurbo.Top = 92;
 
         // قائمة زر Config
@@ -120,6 +124,18 @@ public class MainForm : Form
         _configMenu.Items.Add("Load Config File (.json)...", null, (_, _) => LoadExternalConfigDialog());
         _configMenu.Items.Add("Edit Current Config (Notepad)", null, (_, _) => EditCurrentConfigInNotepad());
         _configMenu.Items.Add("Reload Current Config", null, (_, _) => ReloadCurrentConfig());
+        _configMenu.Items.Add(new ToolStripSeparator());
+        _configMenu.Items.Add("Open Crash Dumps Folder", null, (_, _) => OpenCrashDumpsFolder());
+        _configMenu.Items.Add("Choose Crash Dumps Folder...", null, (_, _) => ChooseCrashDumpsFolderDialog());
+        var dumpTypeMenuItem = new ToolStripMenuItem("Crash Dump Type: Full (click to switch to Mini)");
+        dumpTypeMenuItem.Click += (_, _) => ToggleCrashDumpType();
+        _configMenu.Items.Add(dumpTypeMenuItem);
+        _configMenu.Opening += (_, _) =>
+        {
+            dumpTypeMenuItem.Text = _config.CrashDumpType == 2
+                ? "Crash Dump Type: Full (Switch to Mini)"
+                : "Crash Dump Type: Mini (Switch to Full)";
+        };
         _configMenu.Opening += (_, _) => _configPathItem.Text = $"Active: {AppConfig.DefaultPath}";
         _btnConfig.Click += (_, _) => _configMenu.Show(_btnConfig, new Point(0, _btnConfig.Height));
 
@@ -146,7 +162,7 @@ public class MainForm : Form
             lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg, _btnConfig, _btnAbout,
             _btnToggleMonitor, _chkBoost, _chkTurbo, _chkAutoReattach, _chkAutoStart, _chkAlerts,
             _btnSendLog, _btnVerifyZip, _btnOpenLog, _btnHideTray,
-            _lblStatus, _lblMetrics
+            _chkCrashDump, _lblStatus, _lblMetrics
         });
 
         Controls.Add(_txtLog);
@@ -188,6 +204,7 @@ public class MainForm : Form
         _chkTurbo.CheckedChanged += (_, _) => { _turboEnabled = _chkTurbo.Checked; SaveCurrentConfig(); HandleLiveTurboToggle(); };
         _chkAutoReattach.CheckedChanged += (_, _) => { _autoReattachEnabled = _chkAutoReattach.Checked; SaveCurrentConfig(); };
         _chkAutoStart.CheckedChanged += (_, _) => SaveCurrentConfig();
+        _chkCrashDump.CheckedChanged += (_, _) => { _crashDumpEnabled = _chkCrashDump.Checked; SaveCurrentConfig(); HandleCrashDumpToggle(); };
         _chkAlerts.CheckedChanged += (_, _) =>
         {
             _notifier.AlertsEnabled = _chkAlerts.Checked;
@@ -269,6 +286,133 @@ public class MainForm : Form
         AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CONFIG] Reloaded '{AppConfig.DefaultPath}' (Target: '{_config.TargetProcessName}', ClientId: '{_config.EffectiveClientId}')", Color.DeepSkyBlue);
     }
 
+    private string? GetCurrentTargetExeName()
+    {
+        if (!string.IsNullOrWhiteSpace(_targetProcessName))
+            return CrashDumpManager.NormalizeExeName(_targetProcessName);
+        if (_cmbProcesses.SelectedItem is ProcessItem item && !string.IsNullOrWhiteSpace(item.Name))
+            return CrashDumpManager.NormalizeExeName(item.Name);
+        if (!string.IsNullOrWhiteSpace(_config.TargetProcessName))
+            return CrashDumpManager.NormalizeExeName(_config.TargetProcessName);
+        return null;
+    }
+
+    private void ArmCrashDumpForExe(string exeName)
+    {
+        var (ok, msg) = CrashDumpManager.EnableForExecutable(
+            exeName,
+            _config.EffectiveCrashDumpDirectory,
+            _config.CrashDumpType,
+            _config.CrashDumpCount);
+
+        if (ok)
+        {
+            _armedCrashDumpExe = exeName;
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] {msg}", Color.MediumSpringGreen);
+        }
+        else
+        {
+            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP ERROR] {msg}", Color.OrangeRed);
+        }
+    }
+
+    private void HandleCrashDumpToggle()
+    {
+        if (_suppressConfigSave) return;
+
+        string? exeName = GetCurrentTargetExeName();
+        if (_crashDumpEnabled)
+        {
+            if (string.IsNullOrWhiteSpace(exeName))
+            {
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] Enabled — will arm WER LocalDumps automatically once a Target App is attached.", Color.DeepSkyBlue);
+                return;
+            }
+
+            var (ok, msg) = CrashDumpManager.EnableForExecutable(
+                exeName,
+                _config.EffectiveCrashDumpDirectory,
+                _config.CrashDumpType,
+                _config.CrashDumpCount);
+
+            if (ok)
+            {
+                _armedCrashDumpExe = exeName;
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] {msg}", Color.MediumSpringGreen);
+            }
+            else
+            {
+                _suppressConfigSave = true;
+                _chkCrashDump.Checked = false;
+                _crashDumpEnabled = false;
+                _suppressConfigSave = false;
+                SaveCurrentConfig();
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP ERROR] {msg}", Color.OrangeRed);
+                MessageBox.Show(msg, "WinPulse - Crash Dumps", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        else
+        {
+            string? toDisable = _armedCrashDumpExe ?? exeName;
+            if (!string.IsNullOrWhiteSpace(toDisable))
+            {
+                var (ok, msg) = CrashDumpManager.DisableForExecutable(toDisable);
+                AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] {msg}", ok ? Color.LightGray : Color.Orange);
+            }
+            _armedCrashDumpExe = null;
+        }
+    }
+
+    private void OpenCrashDumpsFolder()
+    {
+        string dir = _config.EffectiveCrashDumpDirectory;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not open folder: {ex.Message}", "WinPulse", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ChooseCrashDumpsFolderDialog()
+    {
+        using var fbd = new FolderBrowserDialog
+        {
+            Description = "Select folder where Windows crash dumps (.dmp & .wer) will be saved",
+            UseDescriptionForTitle = true,
+            SelectedPath = _config.EffectiveCrashDumpDirectory
+        };
+
+        if (fbd.ShowDialog(this) != DialogResult.OK) return;
+
+        _config.CrashDumpDirectory = fbd.SelectedPath;
+        SaveCurrentConfig();
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] Dump folder changed to: {fbd.SelectedPath}", Color.DeepSkyBlue);
+
+        if (_crashDumpEnabled)
+        {
+            string? exe = GetCurrentTargetExeName();
+            if (!string.IsNullOrWhiteSpace(exe)) ArmCrashDumpForExe(exe);
+        }
+    }
+
+    private void ToggleCrashDumpType()
+    {
+        _config.CrashDumpType = _config.CrashDumpType == 2 ? 1 : 2;
+        SaveCurrentConfig();
+        string label = _config.CrashDumpType == 2 ? "Full (2)" : "Mini (1)";
+        AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] Switched dump type to {label}.", Color.DeepSkyBlue);
+
+        if (_crashDumpEnabled)
+        {
+            string? exe = GetCurrentTargetExeName();
+            if (!string.IsNullOrWhiteSpace(exe)) ArmCrashDumpForExe(exe);
+        }
+    }
+
     private void ShowAboutDialog()
     {
         using var dlg = new AboutForm();
@@ -297,6 +441,8 @@ public class MainForm : Form
             _chkAutoReattach.Checked = _config.AutoReattach;
             _autoReattachEnabled = _config.AutoReattach;
             _chkAutoStart.Checked = _config.AutoStartOnLaunch;
+            _chkCrashDump.Checked = _config.CrashDumpEnabled;
+            _crashDumpEnabled = _config.CrashDumpEnabled;
             _chkAlerts.Checked = _config.AlertsEnabled;
             _notifier.AlertsEnabled = _config.AlertsEnabled;
             _trayAlertsItem.Checked = _config.AlertsEnabled;
@@ -332,6 +478,7 @@ public class MainForm : Form
         _config.TurboBoostEnabled = _turboEnabled;
         _config.AutoReattach = _autoReattachEnabled;
         _config.AutoStartOnLaunch = _chkAutoStart.Checked;
+        _config.CrashDumpEnabled = _crashDumpEnabled;
         _config.AlertsEnabled = _chkAlerts.Checked;
         _config.Save();
     }
@@ -635,6 +782,10 @@ public class MainForm : Form
         });
 
         AppendLog(SystemResourceMonitor.GetEnvironmentHeader(proc), Color.LightSkyBlue);
+        string? procExeName = null;
+        try { procExeName = Path.GetFileName(proc.MainModule?.FileName); } catch { }
+        procExeName ??= CrashDumpManager.NormalizeExeName(proc.ProcessName);
+        if (_crashDumpEnabled) ArmCrashDumpForExe(procExeName);
         AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [ATTACHED] Tracking {proc.ProcessName} (PID {proc.Id})", Color.MediumSpringGreen);
         if (_turboEnabled) { string ts = _turboBooster.Activate(proc.Id, isolateBackgroundApps: true); AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [TURBO] Activated {ts}", Color.HotPink); }
 
@@ -712,6 +863,37 @@ public class MainForm : Form
             {
                 _notifier.SendWarning("app_crash", $"App Crashed: {report.ProcessName}", report.ExitClassification, bypassCooldown: true);
                 _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "APP_CRASH", ClientId = _config.EffectiveClientId, Host = Environment.MachineName, report });
+            }
+
+            if (report.ExitCode != 0)
+            {
+                string exeForDump = procExeName ?? CrashDumpManager.NormalizeExeName(report.ProcessName);
+                string dumpDir = _config.EffectiveCrashDumpDirectory;
+                bool expectDmp = _crashDumpEnabled;
+                string devDetails = report.CleanDeveloperDetails;
+                DateTime crashTs = report.Timestamp;
+                int crashedPid = report.Pid;
+
+                _ = Task.Run(async () =>
+                {
+                    if (expectDmp)
+                    {
+                        var captured = await CrashDumpManager.CollectCrashArtifactsAsync(exeForDump, crashedPid, dumpDir, crashTs, devDetails);
+                        if (!string.IsNullOrWhiteSpace(captured.DumpFilePath))
+                            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP CAPTURED] {captured.DumpFilePath} ({captured.DumpSizeMb} MB)", Color.MediumSpringGreen);
+                        else
+                            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] No .dmp file appeared in '{dumpDir}' within 12s (ensure WinPulse ran as Admin before crash).", Color.Gold);
+
+                        if (!string.IsNullOrWhiteSpace(captured.CopiedWerPath))
+                            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [WER REPORT SAVED] {captured.CopiedWerPath}", Color.LightSkyBlue);
+                    }
+                    else
+                    {
+                        string? werCopy = CrashDumpManager.TryCopyWerReportFromDetails(devDetails, dumpDir, exeForDump, crashedPid);
+                        if (!string.IsNullOrWhiteSpace(werCopy))
+                            AppendLog($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [WER REPORT SAVED] {werCopy} (Tip: enable 'Crash Dumps (.dmp)' to capture full memory dumps)", Color.LightSkyBlue);
+                    }
+                });
             }
 
             _instanceCts.Cancel();
@@ -847,6 +1029,7 @@ public class MainForm : Form
         else action();
     }
 }
+
 
 
 

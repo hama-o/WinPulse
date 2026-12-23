@@ -39,6 +39,8 @@ static class Program
                 string? applog = GetArgValue(args, "--applog");
                 string? logdir = GetArgValue(args, "--logdir");
                 string? clientId = GetArgValue(args, "--client-id");
+                string? dumpDir = GetArgValue(args, "--dumpdir");
+                string? dumpTypeStr = GetArgValue(args, "--dumptype");
 
                 if (!string.IsNullOrWhiteSpace(target)) cfg.TargetProcessName = target;
                 if (!string.IsNullOrWhiteSpace(webhook)) cfg.WebhookUrl = webhook;
@@ -46,6 +48,9 @@ static class Program
                 if (!string.IsNullOrWhiteSpace(logdir)) cfg.CustomLogDirectory = logdir;
                 if (!string.IsNullOrWhiteSpace(clientId)) cfg.ClientId = clientId;
                 if (args.Any(a => a.Equals("--boost", StringComparison.OrdinalIgnoreCase))) cfg.BoostEnabled = true;
+                if (args.Any(a => a.Equals("--crashdump", StringComparison.OrdinalIgnoreCase))) cfg.CrashDumpEnabled = true;
+                if (!string.IsNullOrWhiteSpace(dumpDir)) cfg.CrashDumpDirectory = dumpDir;
+                if (int.TryParse(dumpTypeStr, out int dt) && (dt == 1 || dt == 2)) cfg.CrashDumpType = dt;
                 if (args.Any(a => a.Equals("--turbo", StringComparison.OrdinalIgnoreCase))) cfg.TurboBoostEnabled = true;
 
                 if (string.IsNullOrWhiteSpace(cfg.TargetProcessName))
@@ -74,4 +79,5 @@ static class Program
         return null;
     }
 }
+
 

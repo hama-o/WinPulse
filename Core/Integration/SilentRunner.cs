@@ -55,6 +55,7 @@ public static class SilentRunner
             {
                 using var instanceCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
                 log.WriteLine(SystemResourceMonitor.GetEnvironmentHeader(proc));
+                if (cfg.CrashDumpEnabled) { var (_, dMsg) = CrashDumpManager.EnableForExecutable(proc.ProcessName, cfg.EffectiveCrashDumpDirectory, cfg.CrashDumpType, cfg.CrashDumpCount); log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [CRASH DUMP] {dMsg}"); }
                 log.WriteLine($"[{DateTime.Now:dd-MM-yyyy HH:mm:ss}] [ATTACHED] ClientId:{clientId} | Tracking {proc.ProcessName} (PID {proc.Id})");
 
                 if (cfg.BoostEnabled)
@@ -172,5 +173,6 @@ public static class SilentRunner
         }
     }
 }
+
 
 

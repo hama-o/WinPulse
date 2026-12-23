@@ -20,6 +20,10 @@ public class AppConfig
     public int EthernetPingWarnMs { get; set; } = 10;
     public int WifiPingWarnMs { get; set; } = 25;
     public int ServerPingWarnMs { get; set; } = 120;
+    public bool CrashDumpEnabled { get; set; } = false;
+    public int CrashDumpType { get; set; } = 2;
+    public int CrashDumpCount { get; set; } = 5;
+    public string CrashDumpDirectory { get; set; } = "";
     public int SlowLoadWarnSeconds { get; set; } = 4;
 
     public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "winpulse_config.json");
@@ -29,6 +33,10 @@ public class AppConfig
     public string EffectiveLogsDirectory => string.IsNullOrWhiteSpace(CustomLogDirectory)
         ? Path.Combine(AppContext.BaseDirectory, "Logs")
         : CustomLogDirectory;
+
+    public string EffectiveCrashDumpDirectory => string.IsNullOrWhiteSpace(CrashDumpDirectory)
+        ? Path.Combine(EffectiveLogsDirectory, "CrashDumps")
+        : CrashDumpDirectory;
 
     public static AppConfig Load(string? path = null)
     {
@@ -59,5 +67,6 @@ public class AppConfig
         catch { }
     }
 }
+
 
 

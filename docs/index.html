@@ -240,6 +240,7 @@
           <label><input id="autoReattach" type="checkbox" checked /> Auto-Reattach on Restart</label>
           <label><input id="autoStart" type="checkbox" checked /> Auto-Start on Launch</label>
           <label><input id="alertsEnabled" type="checkbox" checked /> Popup Toast Alerts</label>
+          <label><input id="crashDumpEnabled" type="checkbox" /> Enable Local Crash Dumps (.dmp via WER)</label>
         </div>
 
         <div class="actions">
@@ -350,6 +351,10 @@
         AutoReattach: document.getElementById('autoReattach').checked,
         AutoStartOnLaunch: document.getElementById('autoStart').checked,
         AlertsEnabled: document.getElementById('alertsEnabled').checked,
+        CrashDumpEnabled: document.getElementById('crashDumpEnabled').checked,
+        CrashDumpType: 2,
+        CrashDumpCount: 5,
+        CrashDumpDirectory: "",
         EthernetPingWarnMs: parseInt(document.getElementById('ethPing').value, 10) || 10,
         WifiPingWarnMs: parseInt(document.getElementById('wifiPing').value, 10) || 25,
         ServerPingWarnMs: parseInt(document.getElementById('srvPing').value, 10) || 120,
@@ -364,6 +369,7 @@
       if (cfg.WebhookUrl) args.push('--webhook', `"${cfg.WebhookUrl}"`);
       if (cfg.TargetAppLogPath) args.push('--applog', `"${cfg.TargetAppLogPath}"`);
       if (cfg.BoostEnabled) args.push('--boost');
+      if (cfg.CrashDumpEnabled) args.push('--crashdump');
       if (cfg.TurboBoostEnabled) args.push('--turbo');
       return args.join(' ');
     }
@@ -563,5 +569,6 @@ subprocess.Popen(
   </script>
 </body>
 </html>
+
 
 

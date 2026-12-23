@@ -176,3 +176,8 @@ Released under the [MIT License](LICENSE).
 - **Full Process Tree Support (ProcessTreeHelper):** Automatically tracks and boosts the target process **and all its child subprocesses** (Electron, WebView2, DB workers), aggregates total AppCPU%, AppIO, and TreeRAM, and inspects TCP endpoints across the entire tree.
 - **Slow-Load Root-Cause Watchdog (SlowLoadWatchdog):** Detects async slow loads exceeding SlowLoadWarnSeconds (default 4s) via wait-cursor and sustained CPU/I/O bursts, then pinpoints the exact bottleneck (SLOW DATABASE QUERY / BACKEND WAIT, REMOTE SERVER / DB LATENCY, LOCAL NETWORK, APP LOCAL CPU/IO, or PC HARDWARE).
 
+### Windows Local Crash Dumps (.dmp & .wer) Capture (v1.6.0)
+- **Out-of-Process WER LocalDumps (CrashDumpManager):** One-click checkbox to configure per-application HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\<App.exe> (supporting both **Full** and **Mini** dumps with automatic rotation).
+- **Captures Fatal Native Crashes:** Reliably produces .dmp memory dumps even for  xc0000409 (BEX64 / FailFast) native DLL crashes that bypass in-process exception handlers.
+- **Unified Forensic Folder:** Automatically detects the generated .dmp file, copies the matching Report.wer alongside it, and grants safe write permissions on the chosen output folder.
+
