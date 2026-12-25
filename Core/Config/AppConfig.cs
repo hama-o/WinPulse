@@ -17,6 +17,7 @@ public class AppConfig
     public bool AutoReattach { get; set; } = true;
     public bool AutoStartOnLaunch { get; set; } = true;
     public bool AlertsEnabled { get; set; } = true;
+    public bool AlwaysOnTopHud { get; set; } = false;
     public int EthernetPingWarnMs { get; set; } = 10;
     public int WifiPingWarnMs { get; set; } = 25;
     public int ServerPingWarnMs { get; set; } = 120;
@@ -67,6 +68,7 @@ public class AppConfig
         catch { }
     }
 }
+
 
 
 

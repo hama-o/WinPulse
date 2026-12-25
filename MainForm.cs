@@ -38,6 +38,7 @@ public class MainForm : Form
     private readonly CheckBox _chkAutoReattach = new() { Text = "Auto-Reattach", AutoSize = true, Checked = true };
     private readonly CheckBox _chkAutoStart = new() { Text = "Auto-Start", AutoSize = true, Checked = true };
     private readonly CheckBox _chkAlerts = new() { Text = "Popup Alerts", AutoSize = true, Checked = true };
+    private readonly CheckBox _chkHudOverlay = new() { Text = "Always on Top (HUD)", AutoSize = true, ForeColor = Color.FromArgb(0, 120, 212), Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
     private readonly CheckBox _chkCrashDump = new() { Text = "Crash Dumps (.dmp)", AutoSize = true, ForeColor = Color.FromArgb(136, 23, 152), Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
     private readonly CheckBox _chkTurbo = new() { Text = "Turbo (0.5ms + Isolate BG)", AutoSize = true, ForeColor = Color.DarkRed, Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
 
@@ -63,6 +64,8 @@ public class MainForm : Form
     private readonly ToolStripMenuItem _configPathItem = new() { Enabled = false };
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _trayAlertsItem;
+    private readonly ToolStripMenuItem _trayHudItem;
+    private readonly HudOverlayForm _hudOverlay = new();
     private readonly ResourceBooster _booster = new();
     private readonly TurboBooster _turboBooster = new();
     private readonly AlertNotifier _notifier = new();
@@ -115,8 +118,9 @@ public class MainForm : Form
 
         _lblStatus.Left = 12; _lblStatus.Top = 94;
         _lblMetrics.Left = 12; _lblMetrics.Top = 118;
-        _chkCrashDump.Left = 772; _chkCrashDump.Top = 92;
-        _chkTurbo.Left = 564; _chkTurbo.Top = 92;
+        _chkHudOverlay.Left = 800; _chkHudOverlay.Top = 92;
+        _chkCrashDump.Left = 650; _chkCrashDump.Top = 92;
+        _chkTurbo.Left = 448; _chkTurbo.Top = 92;
 
         // قائمة زر Config
         _configMenu.Items.Add(_configPathItem);
@@ -162,7 +166,7 @@ public class MainForm : Form
             lblTarget, _cmbProcesses, _btnRefresh, _chkShowBg, _btnConfig, _btnAbout,
             _btnToggleMonitor, _chkBoost, _chkTurbo, _chkAutoReattach, _chkAutoStart, _chkAlerts,
             _btnSendLog, _btnVerifyZip, _btnOpenLog, _btnHideTray,
-            _chkCrashDump, _lblStatus, _lblMetrics
+            _chkCrashDump, _chkHudOverlay, _lblStatus, _lblMetrics
         });
 
         Controls.Add(_txtLog);
@@ -176,6 +180,9 @@ public class MainForm : Form
         _trayAlertsItem = new ToolStripMenuItem("Popup Alerts (Sound & Toast)") { Checked = true, CheckOnClick = true };
         _trayAlertsItem.CheckedChanged += (_, _) => { _chkAlerts.Checked = _trayAlertsItem.Checked; };
         trayMenu.Items.Add(_trayAlertsItem);
+        _trayHudItem = new ToolStripMenuItem("Always on Top (HUD)") { CheckOnClick = true };
+        _trayHudItem.CheckedChanged += (_, _) => { _chkHudOverlay.Checked = _trayHudItem.Checked; };
+        trayMenu.Items.Add(_trayHudItem);
         trayMenu.Items.Add("Stop & Exit", null, (_, _) => { StopMonitoring(); Application.Exit(); });
 
         _trayIcon = new NotifyIcon
@@ -204,6 +211,9 @@ public class MainForm : Form
         _chkTurbo.CheckedChanged += (_, _) => { _turboEnabled = _chkTurbo.Checked; SaveCurrentConfig(); HandleLiveTurboToggle(); };
         _chkAutoReattach.CheckedChanged += (_, _) => { _autoReattachEnabled = _chkAutoReattach.Checked; SaveCurrentConfig(); };
         _chkAutoStart.CheckedChanged += (_, _) => SaveCurrentConfig();
+        _chkHudOverlay.CheckedChanged += (_, _) => { _trayHudItem.Checked = _chkHudOverlay.Checked; ToggleHudOverlay(_chkHudOverlay.Checked); SaveCurrentConfig(); };
+        _hudOverlay.OnRequestRestoreMain += () => RestoreFromTray();
+        _hudOverlay.OnHudClosedByUser += () => Ui(() => { _chkHudOverlay.Checked = false; });
         _chkCrashDump.CheckedChanged += (_, _) => { _crashDumpEnabled = _chkCrashDump.Checked; SaveCurrentConfig(); HandleCrashDumpToggle(); };
         _chkAlerts.CheckedChanged += (_, _) =>
         {
@@ -225,6 +235,7 @@ public class MainForm : Form
             DisposeProcessIcons();
             _clickTracker.Dispose();
             _trayIcon.Visible = false;
+            _hudOverlay.Dispose();
             _trayIcon.Dispose();
         };
 
@@ -413,6 +424,26 @@ public class MainForm : Form
         }
     }
 
+    private void ToggleHudOverlay(bool show)
+    {
+        if (show)
+        {
+            SyncHudContext();
+            if (!_hudOverlay.Visible) _hudOverlay.Show();
+            _hudOverlay.TopMost = true;
+        }
+        else
+        {
+            if (_hudOverlay.Visible) _hudOverlay.Hide();
+        }
+    }
+
+    private void SyncHudContext(string? netSummary = null, bool? isFrozen = null)
+    {
+        string target = _targetProcessName ?? (_cmbProcesses.SelectedItem as ProcessItem)?.Name ?? "Idle";
+        _hudOverlay.UpdateTargetContext(target, _activePid, _boostEnabled, _turboEnabled, _crashDumpEnabled, netSummary, isFrozen);
+    }
+
     private void ShowAboutDialog()
     {
         using var dlg = new AboutForm();
@@ -441,6 +472,9 @@ public class MainForm : Form
             _chkAutoReattach.Checked = _config.AutoReattach;
             _autoReattachEnabled = _config.AutoReattach;
             _chkAutoStart.Checked = _config.AutoStartOnLaunch;
+            _chkHudOverlay.Checked = _config.AlwaysOnTopHud;
+            _trayHudItem.Checked = _config.AlwaysOnTopHud;
+            ToggleHudOverlay(_config.AlwaysOnTopHud);
             _chkCrashDump.Checked = _config.CrashDumpEnabled;
             _crashDumpEnabled = _config.CrashDumpEnabled;
             _chkAlerts.Checked = _config.AlertsEnabled;
@@ -478,6 +512,7 @@ public class MainForm : Form
         _config.TurboBoostEnabled = _turboEnabled;
         _config.AutoReattach = _autoReattachEnabled;
         _config.AutoStartOnLaunch = _chkAutoStart.Checked;
+        _config.AlwaysOnTopHud = _chkHudOverlay.Checked;
         _config.CrashDumpEnabled = _crashDumpEnabled;
         _config.AlertsEnabled = _chkAlerts.Checked;
         _config.Save();
@@ -674,6 +709,7 @@ public class MainForm : Form
             _btnToggleMonitor.Text = "Start Monitoring";
             _btnToggleMonitor.BackColor = Color.FromArgb(0, 120, 212);
             _lblStatus.Text = "Status: Idle";
+            SyncHudContext();
             _lblStatus.ForeColor = Color.Black;
         });
     }
@@ -778,6 +814,7 @@ public class MainForm : Form
             _clickTracker.UpdateTarget(proc.Id, mainHwnd);
             _lblStatus.Text = $"Status: Monitoring {proc.ProcessName} (PID {proc.Id})";
             _lblStatus.ForeColor = Color.ForestGreen;
+            SyncHudContext();
             RefreshProcessList();
         });
 
@@ -805,6 +842,7 @@ public class MainForm : Form
         {
             try { proc.Refresh(); _clickTracker.UpdateTargetWindow(proc.MainWindowHandle); } catch { }
             _clickTracker.SetFreezeState(true);
+            SyncHudContext(isFrozen: true);
             AppendLog($"[{ev.StartTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE STARTED] {proc.ProcessName} | Cause: {ev.LikelyCause} | {ev.SystemState.ToShortString()} | AppRAM:{ev.AppRamMb}MB | GDI:{ev.GdiObjects}", Color.OrangeRed);
             _notifier.SendWarning("ui_hang", $"App Frozen: {proc.ProcessName}", ev.LikelyCause, bypassCooldown: true);
             _ = WebhookClient.PostEventAsync(_config.WebhookUrl, new { EventType = "UI_FREEZE", ClientId = _config.EffectiveClientId, Host = Environment.MachineName, Process = proc.ProcessName, ev.StartTime, ev.LikelyCause, ev.SystemState });
@@ -813,6 +851,7 @@ public class MainForm : Form
         {
             int freezeClicks = _clickTracker.ConsumeFreezeClickCount();
             _clickTracker.SetFreezeState(false);
+            SyncHudContext(isFrozen: false);
             string clickNote = freezeClicks > 0 ? $" | UserClicksDuringFreeze: {freezeClicks}" : "";
             AppendLog($"[{ev.EndTime:dd-MM-yyyy HH:mm:ss}] [UI FREEZE ENDED] Duration: {ev.DurationSeconds}s{clickNote} | {ev.SystemState.ToShortString()} | Cause: {ev.LikelyCause}", Color.Gold);
         };
@@ -987,7 +1026,7 @@ public class MainForm : Form
                               $"{appLoad.ToShortString()} GDI:{health.GdiObjects} UI:{(health.IsUiHung ? "HUNG" : "OK")} --> [{verdict}]";
 
                 AppendLog(line, lineColor);
-                Ui(() => _lblMetrics.Text = $"{sysState.ToShortString()} | {netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | {appLoad.ToShortString()} | GDI:{health.GdiObjects}");
+                Ui(() => { _lblMetrics.Text = $"{sysState.ToShortString()} | {netLink.ToShortString()} GW:{gwPing?.ToString() ?? "ERR"}ms | {appLoad.ToShortString()} | GDI:{health.GdiObjects}"; SyncHudContext(netSummary: $"{netLink.InterfaceType} GW:{gwPing?.ToString() ?? "ERR"}ms"); });
 
                 await Task.Delay(TimeSpan.FromSeconds(60), ct);
             }
@@ -1029,6 +1068,7 @@ public class MainForm : Form
         else action();
     }
 }
+
 
 
 

@@ -23,7 +23,7 @@ public class AboutForm : Form
 
         var lblTitle = new Label
         {
-            Text = "WinPulse  v1.6.0",
+            Text = "WinPulse  v1.7.0",
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 15f, FontStyle.Bold),
             AutoSize = true,
@@ -132,6 +132,7 @@ public class AboutForm : Form
         Controls.Add(header);
     }
 }
+
 
 
 
